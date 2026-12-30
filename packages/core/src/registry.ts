@@ -2,6 +2,7 @@ import { Context, Effect, Layer, Redacted, Schema } from "effect";
 import { HttpClient, HttpClientRequest } from "effect/http";
 
 import { makeGithubTokens } from "./github-tokens.js";
+import type { Purpose } from "./github-tokens.js";
 import type { ProjectRef, Provider } from "./ref.js";
 import { Version } from "./version.js";
 
@@ -316,7 +317,8 @@ export interface RegistryService {
   /** Pass the etag of the stored copy to learn cheaply that nothing changed. */
   readonly releases: (
     ref: ProjectRef,
-    etag: string | null
+    etag: string | null,
+    purpose: Purpose
   ) => Effect.Effect<Lookup, RegistryError>;
 }
 
@@ -331,7 +333,8 @@ export class Registry extends Context.Service<Registry, RegistryService>()(
 
       const releases = Effect.fn("Registry.releases")(function* releases(
         ref: ProjectRef,
-        etag: string | null
+        etag: string | null,
+        purpose: Purpose
       ) {
         const adapter = ADAPTERS[ref.provider];
 
@@ -371,14 +374,14 @@ export class Registry extends Context.Service<Registry, RegistryService>()(
             );
 
         const answer = yield* ref.provider === "github"
-          ? github.run(ref.key, send)
+          ? github.run(ref.key, purpose, send)
           : send(null);
 
         if (answer === undefined) {
           return yield* unavailable(
             github.count === 0
               ? "GitHub's anonymous limit is used up for now. Stored releases are unaffected. The operator can set GITHUB_TOKENS to raise it."
-              : `All ${github.count} GitHub tokens are resting or rejected. Stored releases are unaffected; try again within the hour.`
+              : `All ${github.count} GitHub tokens are resting or rejected. Stored releases and scheduled checks are unaffected; try again within the hour.`
           );
         }
 

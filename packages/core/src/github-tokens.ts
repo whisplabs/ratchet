@@ -2,9 +2,12 @@ import { Clock, Config, Effect, Option, Redacted } from "effect";
 
 type Token = Redacted.Redacted<string> | null;
 
+/** Who a request is for. Scheduled checks serve every watcher, so they may spend more of the allowance. */
+export type Purpose = "agent" | "sweep";
+
 interface Slot {
   readonly token: Token;
-  blockedUntil: number;
+  readonly blockedUntil: Record<Purpose, number>;
 }
 
 export interface TokenAnswer {
@@ -12,8 +15,8 @@ export interface TokenAnswer {
   readonly headers: Readonly<Record<string, string | undefined>>;
 }
 
-/** Share of each token's hourly allowance that Ratchet leaves unspent. */
-const RESERVE = 0.1;
+/** Share of each token's hourly allowance left unspent, so agents' lookups cannot starve scheduled checks. */
+const RESERVE: Record<Purpose, number> = { agent: 0.5, sweep: 0.1 };
 const REJECTED_FOR = 60 * 60 * 1000;
 const DEFAULT_PAUSE = 60 * 1000;
 
@@ -24,7 +27,11 @@ const numeric = (value: string | undefined) => {
 };
 
 /** When a token may be used again, or undefined if this answer says nothing against it. */
-const blockedUntil = ({ headers, status }: TokenAnswer, now: number) => {
+const blockedUntil = (
+  { headers, status }: TokenAnswer,
+  purpose: Purpose,
+  now: number
+) => {
   if (status === 401) {
     return now + REJECTED_FOR;
   }
@@ -38,7 +45,7 @@ const blockedUntil = ({ headers, status }: TokenAnswer, now: number) => {
     return now + retryAfter * 1000;
   }
 
-  if (limit !== undefined && remaining !== undefined && remaining <= limit * RESERVE) {
+  if (limit !== undefined && remaining !== undefined && remaining <= limit * RESERVE[purpose]) {
     return reset === undefined ? now + DEFAULT_PAUSE : reset * 1000;
   }
 
@@ -82,12 +89,16 @@ export const makeGithubTokens = Effect.gen(function* makeGithubTokens() {
   });
 
   const slots: readonly Slot[] = (tokens.length === 0 ? [null] : tokens).map(
-    (token): Slot => ({ blockedUntil: 0, token })
+    (token): Slot => ({
+      blockedUntil: { agent: 0, sweep: 0 },
+      token,
+    })
   );
 
   /** Runs a request with a healthy token, moving on when one is refused. Undefined means none is healthy. */
   const run = Effect.fnUntraced(function* run<A extends TokenAnswer, E, R>(
     key: string,
+    purpose: Purpose,
     request: (token: Token) => Effect.Effect<A, E, R>
   ) {
     const start = hash(key) % slots.length;
@@ -95,12 +106,16 @@ export const makeGithubTokens = Effect.gen(function* makeGithubTokens() {
     for (const slot of [...slots.slice(start), ...slots.slice(0, start)]) {
       const now = yield* Clock.currentTimeMillis;
 
-      if (slot.blockedUntil > now) {
+      if (slot.blockedUntil[purpose] > now) {
         continue;
       }
 
       const answer = yield* request(slot.token);
-      slot.blockedUntil = blockedUntil(answer, now) ?? slot.blockedUntil;
+
+      for (const each of ["agent", "sweep"] as const) {
+        slot.blockedUntil[each] =
+          blockedUntil(answer, each, now) ?? slot.blockedUntil[each];
+      }
 
       if (answer.status === 401) {
         yield* Effect.logWarning(

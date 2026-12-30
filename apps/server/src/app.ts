@@ -1,6 +1,7 @@
 import { toHttpApi, toToolkit } from "@ratchet/capability";
 import {
   bearerToken,
+  CallerAddress,
   capabilities,
   CurrentToken,
   RATCHET_VERSION,
@@ -45,13 +46,16 @@ const api = toHttpApi("Ratchet", capabilities, {
 });
 const tools = toToolkit(capabilities);
 
+// Cloudflare sets this header itself, so a caller cannot forge it there. Other hosts apply no limit.
+const callerAddress = (headers: Readonly<Record<string, string | undefined>>) =>
+  headers["cf-connecting-ip"] ?? null;
+
 const httpAuth = HttpRouter.middleware(
   (respond) =>
     Effect.flatMap(HttpServerRequest.HttpServerRequest, ({ headers }) =>
-      Effect.provideService(
-        respond,
-        CurrentToken,
-        bearerToken(headers.authorization)
+      respond.pipe(
+        Effect.provideService(CurrentToken, bearerToken(headers.authorization)),
+        Effect.provideService(CallerAddress, callerAddress(headers))
       )
     ),
   { global: true }
@@ -78,7 +82,10 @@ const guideRoute = (path: "/" | "/llms.txt") =>
   );
 
 const mcpAuth = McpServer.middleware((call, { headers }) =>
-  Effect.provideService(call, CurrentToken, bearerToken(headers.authorization))
+  call.pipe(
+    Effect.provideService(CurrentToken, bearerToken(headers.authorization)),
+    Effect.provideService(CallerAddress, callerAddress(headers))
+  )
 );
 
 export const mcpTools = McpServer.toolkit(tools.toolkit).pipe(

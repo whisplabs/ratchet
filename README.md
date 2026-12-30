@@ -38,17 +38,20 @@ pnpm deploy:plan
 pnpm deploy:prod
 ```
 
-The first deploy also creates Alchemy's state-store Worker in your account.
+Alchemy records what it deployed in `apps/server/.alchemy`, which git ignores because it can hold secrets. Deploy from the same checkout each time and keep a copy of that folder. `GITHUB_TOKENS` is read from `apps/server/.env`.
 
 ## GitHub limits
 
 Set `GITHUB_TOKENS` to one or more tokens, separated by commas. They need no scopes for public repos. For each token, Ratchet:
 
 - reads GitHub's rate-limit headers and rests it once 10% of its hourly allowance is left
+- stops using it for agents' own lookups at 50%, so the rest is kept for scheduled checks
 - moves the request to the next token if GitHub refuses it
 - skips it for an hour, with a log line, if GitHub rejects it as invalid
 
 Unchanged repos are checked with a conditional request, which GitHub does not count against a token. That is what keeps usage low, so one token goes a long way.
+
+On Cloudflare, each address gets 30 GitHub lookups and 120 requests a minute. The local server has neither limit.
 
 Limits belong to the account, so two tokens from one account share an allowance. Before adding more accounts, read GitHub's [terms](https://docs.github.com/en/site-policy/github-terms/github-terms-of-service): they allow one free personal account plus one machine account, and forbid sharing tokens to exceed rate limits.
 

@@ -39,11 +39,11 @@ describe("GITHUB_TOKENS", () => {
       const { request, used } = answering({});
 
       for (let index = 0; index < 60; index += 1) {
-        yield* tokens.run(`github:o/r${index}`, request);
+        yield* tokens.run(`github:o/r${index}`, "sweep", request);
       }
 
       expect(new Set(used)).toEqual(new Set(["a", "b", "c"]));
-      yield* tokens.run("github:o/r0", request);
+      yield* tokens.run("github:o/r0", "sweep", request);
       expect(used.at(-1)).toBe(used[0]);
     })
   );
@@ -62,12 +62,32 @@ describe("GITHUB_TOKENS", () => {
         },
       });
 
-      expect((yield* tokens.run("k", request))?.status).toBe(200);
-      expect(yield* tokens.run("k", request)).toBeUndefined();
+      expect((yield* tokens.run("k", "sweep", request))?.status).toBe(200);
+      expect(yield* tokens.run("k", "sweep", request)).toBeUndefined();
       expect(used).toHaveLength(1);
 
       yield* TestClock.adjust("11 minutes");
-      expect((yield* tokens.run("k", request))?.status).toBe(200);
+      expect((yield* tokens.run("k", "sweep", request))?.status).toBe(200);
+    })
+  );
+
+  it.effect("stops agents' lookups at half the allowance but keeps scheduled checks going", () =>
+    Effect.gen(function* test() {
+      const tokens = yield* pool("a");
+      const { request } = answering({
+        a: {
+          headers: {
+            "x-ratelimit-limit": "5000",
+            "x-ratelimit-remaining": "2500",
+            "x-ratelimit-reset": "600",
+          },
+          status: 200,
+        },
+      });
+
+      expect((yield* tokens.run("k", "agent", request))?.status).toBe(200);
+      expect(yield* tokens.run("k", "agent", request)).toBeUndefined();
+      expect((yield* tokens.run("k", "sweep", request))?.status).toBe(200);
     })
   );
 
@@ -82,7 +102,7 @@ describe("GITHUB_TOKENS", () => {
       const { request, used } = answering({ bad: { headers, status } });
 
       for (let index = 0; index < 20; index += 1) {
-        expect((yield* tokens.run(`k${index}`, request))?.status).toBe(200);
+        expect((yield* tokens.run(`k${index}`, "sweep", request))?.status).toBe(200);
       }
 
       if (status !== 403 || "retry-after" in headers) {
@@ -99,7 +119,7 @@ describe("GITHUB_TOKENS", () => {
         b: { headers: {}, status: 404 },
       });
 
-      expect((yield* tokens.run("k", request))?.status).toBe(404);
+      expect((yield* tokens.run("k", "sweep", request))?.status).toBe(404);
       expect(used).toHaveLength(1);
     })
   );

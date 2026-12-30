@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import { capabilities, Registry, Store, Tracker } from "@ratchet/core";
+import { capabilities, GithubLookupLimit, Registry, Store, Tracker } from "@ratchet/core";
 import { sqliteLayer } from "@ratchet/core/sqlite";
 import { Effect, Layer } from "effect";
 import { FetchHttpClient, HttpRouter } from "effect/http";
@@ -14,8 +14,18 @@ const registry = Layer.succeed(
   })
 );
 
+const oneLookupEach = Layer.sync(GithubLookupLimit, () => {
+  const seen = new Set<string | null>();
+
+  return {
+    take: (address: string | null) =>
+      Effect.sync(() => !seen.has(address) && seen.add(address) !== undefined),
+  };
+});
+
 const app = Layer.merge(routes, longLivedMcp).pipe(
   Layer.provide(Tracker.layer),
+  Layer.provide(oneLookupEach),
   Layer.provide(Layer.merge(Store.layer, registry)),
   Layer.provide(sqliteLayer(":memory:")),
   Layer.provide(FetchHttpClient.layer),
@@ -109,6 +119,37 @@ describe("the app", () => {
       expect(yield* call({})).toMatchObject({ result: { isError: true } });
       expect(yield* call({ authorization })).toMatchObject({
         result: { isError: false, structuredContent: { items: [] } },
+      });
+    })
+  );
+
+  it.effect("limits GitHub lookups per address, not other registries or other callers", () =>
+    Effect.gen(function* test() {
+      const http = yield* client;
+      const token = tokenIn(
+        yield* text(yield* http.post("/api/register", { name: "t" }))
+      );
+      const watch = (address: string, refs: readonly string[]) =>
+        Effect.flatMap(
+          http.post(
+            "/api/watch",
+            { projects: refs.map((ref) => ({ ref })) },
+            { authorization: `Bearer ${token}`, "cf-connecting-ip": address }
+          ),
+          json
+        );
+
+      expect(yield* watch("192.0.2.1", ["github:a/a"])).toMatchObject({
+        failed: [],
+      });
+      expect(
+        yield* watch("192.0.2.1", ["github:b/b", "github:a/a", "npm:c"])
+      ).toMatchObject({
+        failed: [{ error: "RegistryUnavailable", ref: "github:b/b" }],
+        watching: ["github:a/a", "npm:c"],
+      });
+      expect(yield* watch("192.0.2.2", ["github:b/b"])).toMatchObject({
+        failed: [],
       });
     })
   );

@@ -9,6 +9,7 @@ import {
 } from "@ratchet/capability/legacy-mcp";
 import type { StoredSession } from "@ratchet/capability/legacy-mcp";
 import {
+  GithubLookupLimit,
   Registry,
   Sql,
   StorageUnavailable,
@@ -83,7 +84,28 @@ const d1Layer = Layer.effect(
   })
 ).pipe(Layer.provide(Cloudflare.D1.QueryDatabaseBinding));
 
+// One address cannot use up the GitHub allowance that every agent here shares.
+const lookupLimitLayer = Layer.effect(
+  GithubLookupLimit,
+  Effect.gen(function* makeLookupLimit() {
+    const limiter = yield* Cloudflare.RateLimit("GITHUB_LOOKUPS_PER_IP", {
+      namespaceId: 4748,
+      simple: { limit: 30, period: 60 },
+    });
+
+    return {
+      take: (address: string | null) =>
+        limiter.limit({ key: address ?? "unknown" }).pipe(
+          Effect.provide(RuntimeContext.phantom),
+          Effect.map(({ success }) => success),
+          Effect.orDie
+        ),
+    };
+  })
+).pipe(Layer.provide(Cloudflare.Workers.RateLimitBinding));
+
 const services = Tracker.layer.pipe(
+  Layer.provide(lookupLimitLayer),
   Layer.provideMerge(Layer.merge(Store.layer, Registry.layer)),
   Layer.provide(d1Layer),
   Layer.provide(FetchHttpClient.layer),

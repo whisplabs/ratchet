@@ -1,4 +1,5 @@
 export { bearerToken, CurrentToken } from "./agent.js";
+export { CallerAddress, GithubLookupLimit } from "./caller.js";
 export { capabilities } from "./capabilities.js";
 export { PROVIDERS } from "./ref.js";
 export { Registry } from "./registry.js";

@@ -24,7 +24,7 @@ const releases = (key: string) =>
     const ref = yield* Effect.fromResult(ProjectRef.parse(key));
     const registry = yield* Registry;
 
-    const found = yield* registry.releases(ref, null);
+    const found = yield* registry.releases(ref, null, "sweep");
 
     return found._tag === "Found" ? found.releases : [];
   });
@@ -106,7 +106,7 @@ describe("Registry", () => {
       const ref = yield* Effect.fromResult(ProjectRef.parse("github:a/b"));
       const registry = yield* Registry;
 
-      expect(yield* registry.releases(ref, '"v1"')).toEqual({ _tag: "Unchanged" });
+      expect(yield* registry.releases(ref, '"v1"', "sweep")).toEqual({ _tag: "Unchanged" });
     }).pipe(
       Effect.provide(
         Registry.layer.pipe(

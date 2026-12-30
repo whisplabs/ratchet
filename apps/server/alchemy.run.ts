@@ -1,20 +1,14 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Alchemy from "alchemy";
 import { localState } from "alchemy/State/LocalState";
-import { Effect, Layer } from "effect";
+import { Effect } from "effect";
 
 import RatchetWorker from "./src/worker.js";
 
-// Cloudflare.state() deploys a state-store Worker on first use, so local dev must not touch it.
-const state = Layer.unwrap(
-  Effect.map(Alchemy.ALCHEMY_DEV, (dev) =>
-    dev ? localState() : Cloudflare.state()
-  ).pipe(Effect.orDie)
-);
-
+// Deploy state lives in .alchemy next to this file, so deploy from the same checkout each time.
 export default Alchemy.Stack(
   "Ratchet",
-  { providers: Cloudflare.providers(), state },
+  { providers: Cloudflare.providers(), state: localState() },
   Effect.gen(function* stack() {
     const worker = yield* RatchetWorker;
 

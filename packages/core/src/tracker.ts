@@ -1,9 +1,11 @@
 import { Clock, Context, Duration, Effect, Layer, Schema } from "effect";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 
+import { CallerAddress, GithubLookupLimit } from "./caller.js";
 import { InboxItem } from "./contracts.js";
+import type { Purpose } from "./github-tokens.js";
 import { ProjectRef } from "./ref.js";
-import { Registry } from "./registry.js";
+import { Registry, RegistryUnavailable } from "./registry.js";
 import { hmacSha256 } from "./secrets.js";
 import { Store } from "./store.js";
 import type { InboxRow, WebhookRow } from "./store.js";
@@ -40,12 +42,14 @@ const makeTracker = Effect.gen(function* makeTracker() {
   const store = yield* Store;
   const registry = yield* Registry;
   const client = yield* HttpClient.HttpClient;
+  const lookups = yield* GithubLookupLimit;
 
   const check = Effect.fn("Tracker.check")(function* check(
     ref: ProjectRef,
-    etag: string | null
+    etag: string | null,
+    purpose: Purpose
   ) {
-    const found = yield* registry.releases(ref, etag);
+    const found = yield* registry.releases(ref, etag, purpose);
 
     yield* found._tag === "Unchanged"
       ? store.markChecked(ref.key)
@@ -65,9 +69,19 @@ const makeTracker = Effect.gen(function* makeTracker() {
       project.checked_at !== null &&
       now - project.checked_at < FRESH_FOR;
 
-    if (!fresh) {
-      yield* check(ref, project?.etag ?? null);
+    if (fresh) {
+      return;
     }
+
+    if (ref.provider === "github" && !(yield* lookups.take(yield* CallerAddress))) {
+      return yield* new RegistryUnavailable({
+        message:
+          "Too many GitHub lookups from this address in the last minute. This project was not looked up. Projects you already watch are still checked. Wait 60 seconds, then retry it.",
+        ref: ref.key,
+      });
+    }
+
+    yield* check(ref, project?.etag ?? null, "agent");
   });
 
   const recheck = Effect.fnUntraced(function* recheck(
@@ -76,7 +90,7 @@ const makeTracker = Effect.gen(function* makeTracker() {
   ) {
     const ref = yield* Effect.fromResult(ProjectRef.parse(key));
 
-    yield* check(ref, etag).pipe(
+    yield* check(ref, etag, "sweep").pipe(
       Effect.catchTags({
         ProjectNotFound: (error) => store.markFailed(key, error.message),
         RegistryUnavailable: (error) => store.markFailed(key, error.message),
