@@ -1,8 +1,10 @@
-import { Context, Duration, Effect, Layer, Redacted, Schema } from "effect";
+import { Context, Duration, Effect, Layer, Redacted, Schema, Stream } from "effect";
 import { HttpClient, HttpClientRequest } from "effect/http";
+import type { HttpClientResponse } from "effect/http";
 
 import { makeGithubTokens } from "./github-tokens.js";
 import type { Purpose } from "./github-tokens.js";
+import { NpmDocument } from "./npm-document.js";
 import type { ProjectRef, Provider } from "./ref.js";
 import { sha256 } from "./secrets.js";
 import { Version } from "./version.js";
@@ -38,6 +40,8 @@ export type RegistryError = ProjectNotFound | RegistryUnavailable;
 
 const MAX_RELEASES = 100;
 const MAX_NOTES = 20_000;
+/** A Worker has 128 MB for everything it is doing, so one answer may not take much of it. */
+const MAX_BODY = 16_000_000;
 
 const NullableString = Schema.NullOr(Schema.String);
 const NullableArray = <S extends Schema.Top>(item: S) =>
@@ -63,6 +67,8 @@ interface Adapter {
   readonly url: (name: string) => string;
   readonly attempts?: Attempts;
   readonly maxReleases?: number;
+  /** Shrinks the answer as it arrives, for registries whose documents are too big to hold. */
+  readonly makeReader?: typeof NpmDocument.makeReader;
   readonly read: (
     name: string,
     body: string
@@ -227,25 +233,28 @@ const ADAPTERS: Record<Provider, Adapter> = {
         })
       )
   ),
-  npm: json(
-    Schema.Struct({
-      time: Schema.Record(Schema.String, Schema.Unknown),
-      versions: Schema.Record(Schema.String, Schema.Unknown),
-    }),
-    (name) => `https://registry.npmjs.org/${name.replace("/", "%2F")}`,
-    (name, { time, versions }) =>
-      Object.keys(versions).map((version) => {
-        const publishedAt = time[version];
-
-        return release(
-          version,
-          `https://www.npmjs.com/package/${name}/v/${version}`,
-          {
-            publishedAt: typeof publishedAt === "string" ? publishedAt : null,
-          }
-        );
-      })
-  ),
+  npm: {
+    ...json(
+      Schema.Struct({
+        time: Schema.Record(Schema.String, Schema.Unknown),
+        versions: Schema.Record(Schema.String, Schema.Unknown),
+      }),
+      (name) => `https://registry.npmjs.org/${name.replace("/", "%2F")}`,
+      (name, { time, versions }) =>
+        Object.keys(versions).map((version) => {
+          const publishedAt = time[version];
+  
+          return release(
+            version,
+            `https://www.npmjs.com/package/${name}/v/${version}`,
+            {
+              publishedAt: typeof publishedAt === "string" ? publishedAt : null,
+            }
+          );
+        })
+    ),
+    makeReader: NpmDocument.makeReader,
+  },
   packagist: json(
     Schema.Struct({
       packages: Schema.Record(
@@ -331,6 +340,51 @@ export const newestFirst = (
   return Version.compare(right.version, left.version) ?? 0;
 };
 
+class BodyTooLarge extends Schema.TaggedError<
+  BodyTooLarge,
+  { readonly brand: unique symbol }
+>()("BodyTooLarge", {}) {}
+
+/** Reads an answer without ever holding more of it than a Worker can afford. */
+const readBody = Effect.fnUntraced(function* readBody(
+  response: HttpClientResponse.HttpClientResponse,
+  makeReader: Adapter["makeReader"]
+) {
+  if (response.status === 304) {
+    return "";
+  }
+
+  if (makeReader !== undefined && response.status === 200) {
+    const reader = makeReader();
+
+    yield* Stream.runForEach(response.stream, (chunk) =>
+      Effect.sync(() => {
+        reader.push(chunk);
+      })
+    );
+
+    return reader.finish();
+  }
+
+  const decoder = new TextDecoder();
+  let size = 0;
+  let text = "";
+
+  yield* Stream.runForEach(response.stream, (chunk) => {
+    size += chunk.length;
+
+    if (size > MAX_BODY) {
+      return Effect.fail(new BodyTooLarge());
+    }
+
+    text += decoder.decode(chunk, { stream: true });
+
+    return Effect.void;
+  });
+
+  return text + decoder.decode();
+});
+
 export type Lookup =
   | { readonly _tag: "Unchanged" }
   | {
@@ -411,7 +465,7 @@ export class Registry extends Context.Service<Registry, RegistryService>()(
             )
             .pipe(
               Effect.flatMap((response) =>
-                Effect.map(response.text, (body) => ({
+                Effect.map(readBody(response, adapter.makeReader), (body) => ({
                   body,
                   headers: response.headers,
                   status: response.status,
@@ -419,8 +473,12 @@ export class Registry extends Context.Service<Registry, RegistryService>()(
               ),
               Effect.timeout(timeout),
               Effect.retry({ times: count - 1 }),
-              Effect.mapError(() =>
-                unavailable(`${ref.provider} did not respond. Try again shortly.`)
+              Effect.mapError((error) =>
+                unavailable(
+                  error._tag === "BodyTooLarge"
+                    ? `${ref.provider} sent more than ${MAX_BODY / 1_000_000} MB for this project, which is more than Ratchet reads. It cannot be watched here. Try its source repo instead.`
+                    : `${ref.provider} did not respond. Try again shortly.`
+                )
               )
             );
 

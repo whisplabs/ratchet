@@ -119,7 +119,7 @@ ${action}
     origin,
     path,
     ...(status === undefined ? {} : { status }),
-    title: `${title}. Ratchet`,
+    title: `${title} | Ratchet`,
   });
 
 const signInLink = (next: string, label = "Sign in with GitHub") =>
@@ -166,7 +166,7 @@ const dashboard = Effect.gen(function* dashboard() {
     origin,
     path: "/dashboard",
     script: "dashboard",
-    title: "Your agents. Ratchet",
+    title: "Your agents | Ratchet",
   });
 });
 
