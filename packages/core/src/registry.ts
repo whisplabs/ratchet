@@ -1,9 +1,10 @@
-import { Context, Effect, Layer, Redacted, Schema } from "effect";
+import { Context, Duration, Effect, Layer, Redacted, Schema } from "effect";
 import { HttpClient, HttpClientRequest } from "effect/http";
 
 import { makeGithubTokens } from "./github-tokens.js";
 import type { Purpose } from "./github-tokens.js";
 import type { ProjectRef, Provider } from "./ref.js";
+import { sha256 } from "./secrets.js";
 import { Version } from "./version.js";
 
 /** One release as published upstream, before Ratchet assigns it a sequence number. */
@@ -39,9 +40,29 @@ const MAX_RELEASES = 100;
 const MAX_NOTES = 20_000;
 
 const NullableString = Schema.NullOr(Schema.String);
+const NullableArray = <S extends Schema.Top>(item: S) =>
+  Schema.NullOr(Schema.Array(item));
+
+/** Tags that are not releases: Cosign signatures and attestations, and bare CI run numbers. */
+const MACHINE_TAG = /^(?:sha256-[0-9a-f]{64}.*|\d{9,11})$/u;
+
+const decodeDockerToken = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(
+    Schema.Struct({ token: Schema.RedactedFromValue(Schema.String) })
+  )
+);
+
+interface Attempts {
+  readonly count: number;
+  readonly timeout: Duration.Input;
+}
+
+const ONE_ATTEMPT: Attempts = { count: 1, timeout: "20 seconds" };
 
 interface Adapter {
   readonly url: (name: string) => string;
+  readonly attempts?: Attempts;
+  readonly maxReleases?: number;
   readonly read: (
     name: string,
     body: string
@@ -116,7 +137,11 @@ const goPath = (name: string) =>
   encodeSegments(name).replaceAll(/[A-Z]/gu, (letter) => `!${letter.toLowerCase()}`);
 
 const ADAPTERS: Record<Provider, Adapter> = {
-  codeberg: withQuery(forge("https://codeberg.org/api/v1"), "limit=50"),
+  // Codeberg leaves random requests hanging while others answer in under a second, so give up early and ask again.
+  codeberg: {
+    ...withQuery(forge("https://codeberg.org/api/v1"), "limit=20"),
+    attempts: { count: 8, timeout: "2 seconds" },
+  },
   crates: json(
     Schema.Struct({
       versions: Schema.Array(
@@ -137,23 +162,25 @@ const ADAPTERS: Record<Provider, Adapter> = {
           })
         )
   ),
-  docker: json(
-    Schema.Struct({
-      results: Schema.Array(
-        Schema.Struct({ last_updated: NullableString, name: Schema.String })
-      ),
-    }),
-    (name) =>
-      `https://hub.docker.com/v2/repositories/${encodeSegments(name)}/tags?page_size=100&ordering=last_updated`,
-    (name, { results }) =>
-      results.map((tag) =>
-        release(
-          tag.name,
-          `https://hub.docker.com/r/${name}/tags?name=${encodeURIComponent(tag.name)}`,
-          { publishedAt: tag.last_updated }
-        )
-      )
-  ),
+  // The registry API, not hub.docker.com: Hub allows 180 requests a minute per address, which
+  // hosts with shared addresses exceed. The registry allows 1,500 but has no dates.
+  docker: {
+    ...json(
+      Schema.Struct({ tags: NullableArray(Schema.String) }),
+      (name) => `https://registry-1.docker.io/v2/${encodeSegments(name)}/tags/list`,
+      (name, { tags }) =>
+        (tags ?? [])
+          .filter((tag) => !MACHINE_TAG.test(tag))
+          .map((tag) =>
+            release(
+              tag,
+              `https://hub.docker.com/r/${name}/tags?name=${encodeURIComponent(tag)}`
+            )
+          )
+    ),
+    // One response lists every tag with no dates, so a low cap would hide new tags on older lines.
+    maxReleases: 10_000,
+  },
   github: withQuery(forge("https://api.github.com"), "per_page=50"),
   gitlab: json(
     Schema.Array(
@@ -309,7 +336,7 @@ export type Lookup =
   | {
       readonly _tag: "Found";
       readonly etag: string | null;
-      /** Up to 100, newest first. */
+      /** Newest first. Up to 100, or 10,000 for Docker tags. */
       readonly releases: readonly UpstreamRelease[];
     };
 
@@ -331,6 +358,27 @@ export class Registry extends Context.Service<Registry, RegistryService>()(
       const client = yield* HttpClient.HttpClient;
       const github = yield* makeGithubTokens;
 
+      /** Docker's registry wants a short-lived anonymous token for each image. */
+      const dockerToken = Effect.fnUntraced(function* dockerToken({ key, name }: ProjectRef) {
+        const url = `https://auth.docker.io/token?service=registry.docker.io&scope=repository:${name}:pull`;
+
+        const { token } = yield* client.get(url).pipe(
+          Effect.flatMap((response) => response.text),
+          Effect.flatMap(decodeDockerToken),
+          Effect.timeout("10 seconds"),
+          Effect.mapError(
+            () =>
+              new RegistryUnavailable({
+                message:
+                  "docker did not issue a token. Stored releases are unaffected; try again shortly.",
+                ref: key,
+              })
+          )
+        );
+
+        return token;
+      });
+
       const releases = Effect.fn("Registry.releases")(function* releases(
         ref: ProjectRef,
         etag: string | null,
@@ -347,6 +395,8 @@ export class Registry extends Context.Service<Registry, RegistryService>()(
             ...(etag === null ? {} : { "if-none-match": etag }),
           })
         );
+
+        const { count, timeout } = adapter.attempts ?? ONE_ATTEMPT;
 
         const send = (token: Redacted.Redacted<string> | null) =>
           client
@@ -367,7 +417,8 @@ export class Registry extends Context.Service<Registry, RegistryService>()(
                   status: response.status,
                 }))
               ),
-              Effect.timeout("20 seconds"),
+              Effect.timeout(timeout),
+              Effect.retry({ times: count - 1 }),
               Effect.mapError(() =>
                 unavailable(`${ref.provider} did not respond. Try again shortly.`)
               )
@@ -375,7 +426,9 @@ export class Registry extends Context.Service<Registry, RegistryService>()(
 
         const answer = yield* ref.provider === "github"
           ? github.run(ref.key, purpose, send)
-          : send(null);
+          : ref.provider === "docker"
+            ? Effect.flatMap(dockerToken(ref), send)
+            : send(null);
 
         if (answer === undefined) {
           return yield* unavailable(
@@ -391,7 +444,12 @@ export class Registry extends Context.Service<Registry, RegistryService>()(
           return { _tag: "Unchanged" as const };
         }
 
-        if (status === 404 || status === 410) {
+        // Docker answers 401 for an image that is private or does not exist.
+        if (
+          status === 404 ||
+          status === 410 ||
+          (status === 401 && ref.provider === "docker")
+        ) {
           return yield* new ProjectNotFound({
             message: `${ref.provider} has no project named ${ref.name}. Check the spelling and the provider.`,
             ref: ref.key,
@@ -408,6 +466,14 @@ export class Registry extends Context.Service<Registry, RegistryService>()(
           );
         }
 
+        // Docker sends no etag, so the body's hash stands in for one.
+        const version =
+          ref.provider === "docker" ? yield* sha256(body) : (headers.etag ?? null);
+
+        if (version !== null && version === etag) {
+          return { _tag: "Unchanged" as const };
+        }
+
         const found = yield* adapter.read(ref.name, body).pipe(
           Effect.mapError(() =>
             unavailable(
@@ -418,8 +484,10 @@ export class Registry extends Context.Service<Registry, RegistryService>()(
 
         return {
           _tag: "Found" as const,
-          etag: headers.etag ?? null,
-          releases: found.toSorted(newestFirst).slice(0, MAX_RELEASES),
+          etag: version,
+          releases: found
+            .toSorted(newestFirst)
+            .slice(0, adapter.maxReleases ?? MAX_RELEASES),
         };
       });
 

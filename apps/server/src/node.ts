@@ -23,7 +23,6 @@ const sweeps = Layer.effectDiscard(
     const tracker = yield* Tracker;
 
     yield* tracker.sweep().pipe(
-      Effect.tap((result) => Effect.logInfo("Sweep finished", result)),
       Effect.catch((error) => Effect.logError("Sweep failed", error)),
       Effect.repeat(Schedule.spaced("5 minutes")),
       Effect.forkScoped

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
-import { Effect, Layer, Result } from "effect";
+import { Effect, Fiber, Layer, Result } from "effect";
+import { TestClock } from "effect/testing";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
 import { ProjectRef } from "../src/ref.js";
@@ -129,5 +130,101 @@ describe("Registry", () => {
         )
       )
     )
+  );
+
+  const answering = (
+    answer: (url: string, authorization: string | undefined) => Effect.Effect<Response>
+  ) =>
+    Registry.layer.pipe(
+      Layer.provide(
+        Layer.succeed(
+          HttpClient.HttpClient,
+          HttpClient.make((request) =>
+            Effect.map(answer(request.url, request.headers.authorization), (response) =>
+              HttpClientResponse.fromWeb(request, response)
+            )
+          )
+        )
+      )
+    );
+
+  const dockerHub = (tags: readonly string[]) =>
+    answering((url, authorization) =>
+      Effect.succeed(
+        url.startsWith("https://auth.docker.io/")
+          ? Response.json({ token: "pass" })
+          : url.includes("/library/redis/") && authorization === "Bearer pass"
+            ? Response.json({ name: "library/redis", tags })
+            : new Response("{}", { status: 401 })
+      )
+    );
+
+  it.effect("reads every Docker tag, skips machine-made ones and notices when nothing changed", () =>
+    Effect.gen(function* test() {
+      const many = Array.from({ length: 300 }, (_, patch) => `8.0.${patch}`);
+      const signature = `sha256-${"a".repeat(64)}.sig`;
+      const ref = yield* Effect.fromResult(ProjectRef.parse("docker:redis"));
+
+      yield* Effect.gen(function* flow() {
+        const registry = yield* Registry;
+        const first = yield* registry.releases(ref, null, "sweep");
+
+        if (first._tag !== "Found") {
+          return expect.unreachable("the first look has nothing to compare with");
+        }
+
+        const versions = first.releases.map(({ version }) => version);
+
+        expect(versions).toHaveLength(302);
+        expect(versions).toContain("7.2.1");
+        expect(versions).toContain("20260101");
+      expect(versions).not.toContain(signature);
+      expect(versions).not.toContain("9799770991");
+        expect(yield* registry.releases(ref, first.etag, "sweep")).toEqual({
+          _tag: "Unchanged",
+        });
+      }).pipe(Effect.provide(dockerHub([...many, "7.2.1", "20260101", "9799770991", signature])));
+    })
+  );
+
+  it.effect("reports a Docker image that does not exist", () =>
+    Effect.gen(function* test() {
+      const result = yield* Effect.result(
+        releases("docker:nobody/nothing").pipe(Effect.provide(dockerHub([])))
+      );
+
+      expect(Result.isFailure(result) && result.failure._tag).toBe("ProjectNotFound");
+    })
+  );
+
+  it.effect("asks Codeberg again when a request hangs, but not forever", () =>
+    Effect.gen(function* test() {
+      let calls = 0;
+
+      const hangsFor = (times: number) =>
+        answering(() =>
+          Effect.suspend(() => {
+            calls += 1;
+
+            return calls <= times ? Effect.never : Effect.succeed(new Response("[]"));
+          })
+        );
+
+      const recovers = yield* Effect.forkChild(
+        releases("codeberg:a/b").pipe(Effect.provide(hangsFor(7)))
+      );
+      yield* TestClock.adjust("14 seconds");
+      expect(yield* Fiber.join(recovers)).toEqual([]);
+      expect(calls).toBe(8);
+
+      calls = 0;
+      const fails = yield* Effect.forkChild(
+        Effect.result(releases("codeberg:a/b").pipe(Effect.provide(hangsFor(9))))
+      );
+      yield* TestClock.adjust("16 seconds");
+      const result = yield* Fiber.join(fails);
+      expect(Result.isFailure(result) && result.failure._tag).toBe("RegistryUnavailable");
+      expect(calls).toBe(8);
+    })
   );
 });

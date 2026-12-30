@@ -12,8 +12,14 @@ import type { InboxRow, WebhookRow } from "./store.js";
 import { Version } from "./version.js";
 
 const FRESH_FOR = Duration.toMillis("15 minutes");
-const PROJECTS_PER_SWEEP = 40;
-const HOOKS_PER_SWEEP = 40;
+// Sweeps run every 5 minutes, so this covers 1,500 projects every 15. It also stays under GitHub's
+// secondary limit of 900 requests a minute even if every project is on GitHub.
+const PROJECTS_PER_SWEEP = 500;
+const HOOKS_PER_SWEEP = 200;
+/** Stops a slow sweep before the next one starts. Unchecked projects stay first in line. */
+const CHECK_BUDGET = "4 minutes";
+/** Workers allow six open connections at once. */
+const CONCURRENCY = 6;
 const ITEMS_PER_DELIVERY = 50;
 const MAX_FAILURES = 10;
 
@@ -164,7 +170,15 @@ const makeTracker = Effect.gen(function* makeTracker() {
             Effect.logError(`Could not check ${key}`, error)
           )
         ),
-      { concurrency: 5, discard: true }
+      { concurrency: CONCURRENCY, discard: true }
+    ).pipe(
+      Effect.timeoutOrElse({
+        duration: CHECK_BUDGET,
+        orElse: () =>
+          Effect.logWarning(
+            `Sweep stopped after ${CHECK_BUDGET} with projects left. They go first in the next one.`
+          ),
+      })
     );
 
     const hooks = yield* store.webhooksDue(MAX_FAILURES, HOOKS_PER_SWEEP);
@@ -177,8 +191,14 @@ const makeTracker = Effect.gen(function* makeTracker() {
             Effect.logError(`Could not deliver webhook ${hook.id}`, error)
           )
         ),
-      { concurrency: 5, discard: true }
+      { concurrency: CONCURRENCY, discard: true }
     );
+
+    yield* Effect.logInfo("Sweep finished", {
+      due: due.length,
+      hooks: hooks.length,
+      ms: (yield* Clock.currentTimeMillis) - now,
+    });
 
     return { checked: due.length, delivered: hooks.length };
   });

@@ -145,6 +145,8 @@ export default class RatchetWorker extends Cloudflare.Worker<RatchetWorker>()(
       env: Option.isSome(githubTokens)
         ? { GITHUB_TOKENS: githubTokens.value }
         : {},
+      // Sweeps parse hundreds of registry answers. The default is 30 seconds of CPU.
+      limits: { cpuMs: 300_000 },
       main: import.meta.url,
     };
   }).pipe(Effect.orDie),

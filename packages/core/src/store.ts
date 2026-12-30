@@ -4,6 +4,31 @@ import type { UpstreamRelease } from "./registry.js";
 import { sql, Sql, StorageUnavailable } from "./sql.js";
 import type { SqlValue, Statement } from "./sql.js";
 
+/** Well under D1's 2 MB limit for one value, even if every character takes three bytes. */
+const CHUNK_LENGTH = 500_000;
+
+/** JSON arrays of the items in order, each short enough to bind as one parameter. */
+const jsonChunks = (items: readonly unknown[]) => {
+  const chunks: string[] = [];
+  let current: string[] = [];
+  let length = 0;
+
+  for (const item of items) {
+    const text = JSON.stringify(item);
+
+    if (length + text.length > CHUNK_LENGTH && current.length > 0) {
+      chunks.push(`[${current.join(",")}]`);
+      current = [];
+      length = 0;
+    }
+
+    current.push(text);
+    length += text.length + 1;
+  }
+
+  return current.length === 0 ? chunks : [...chunks, `[${current.join(",")}]`];
+};
+
 const Flag = Schema.Literals([0, 1]);
 const NullableString = Schema.NullOr(Schema.String);
 
@@ -213,17 +238,15 @@ const makeStore = Effect.gen(function* makeStore() {
             now,
             etag
           ),
-          ...found.toReversed().map(
-            (item): Statement =>
+          ...jsonChunks(found.toReversed()).map(
+            (items): Statement =>
               sql(
                 `INSERT INTO releases (project_key, version, published_at, prerelease, url, notes)
-                 VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (project_key, version) DO NOTHING`,
+                 SELECT ?, value ->> 'version', value ->> 'publishedAt', value ->> 'prerelease', value ->> 'url', value ->> 'notes'
+                 FROM json_each(?) WHERE true ORDER BY key
+                 ON CONFLICT (project_key, version) DO NOTHING`,
                 key,
-                item.version,
-                item.publishedAt,
-                item.prerelease ? 1 : 0,
-                item.url,
-                item.notes
+                items
               )
           ),
         ])

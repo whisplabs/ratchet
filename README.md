@@ -67,5 +67,7 @@ To add an action, define it in `contracts.ts`, implement it in `capabilities.ts`
 ## Limits
 
 - Package registries do not publish release notes, so `notes` is null there. Watch the source repo to get them.
-- A moved Docker tag such as `latest` is not reported again. New tags are.
+- A moved Docker tag such as `latest` is not reported again. New tags are. Docker tags have no dates.
+- Codeberg's API often hangs. Ratchet retries for 16 seconds, then leaves the project for the next check.
+- A server checks up to 500 projects every 5 minutes, so past 1,500 watched projects checks come less often than every 15 minutes. The number is in `tracker.ts`.
 - Projects without published releases (tags only) show nothing on GitHub, GitLab and Codeberg.
