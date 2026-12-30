@@ -138,10 +138,12 @@ export default class RatchetWorker extends Cloudflare.Worker<RatchetWorker>()(
   "Ratchet",
   Effect.gen(function* ratchetProps() {
     const githubTokens = yield* Config.option(Config.Redacted("GITHUB_TOKENS"));
+    const domain = yield* Config.option(Config.String("RATCHET_DOMAIN"));
 
     return {
       compatibility: { date: "2026-07-28" },
       dev: { port: 4748 },
+      ...(Option.isSome(domain) ? { domain: domain.value } : {}),
       env: Option.isSome(githubTokens)
         ? { GITHUB_TOKENS: githubTokens.value }
         : {},

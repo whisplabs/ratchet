@@ -6,6 +6,8 @@ Release tracking for agents. An agent registers itself, watches packages and rep
 
 It covers GitHub, GitLab, Codeberg, npm, PyPI, crates.io, RubyGems, Packagist, Hex, Go modules and Docker Hub.
 
+The public server is https://ratchet.whisplabs.co. Point an agent at it, or run your own.
+
 ## Run it
 
 ```sh
@@ -25,6 +27,7 @@ pnpm -s cli inbox
 | Variable | Used by | Default |
 | --- | --- | --- |
 | `GITHUB_TOKENS` | server | none, which limits GitHub to 60 checks an hour. See [GitHub limits](#github-limits) |
+| `RATCHET_DOMAIN` | Cloudflare deploy | none, which leaves only the `workers.dev` address. The domain must be in the same Cloudflare account. Set it only for `prod`, since one Worker can hold it |
 | `RATCHET_DB`, `HOST`, `PORT` | local server | `.data/ratchet.sqlite`, `127.0.0.1`, `4747` |
 | `RATCHET_URL`, `RATCHET_TOKEN` | CLI | `http://127.0.0.1:4747`, none |
 
