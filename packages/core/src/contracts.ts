@@ -20,6 +20,11 @@ export class Refused extends Schema.TaggedError<
   { readonly brand: unique symbol }
 >()("Refused", { message: Schema.String }, { httpApiStatus: 422 }) {}
 
+export class InviteRequired extends Schema.TaggedError<
+  InviteRequired,
+  { readonly brand: unique symbol }
+>()("InviteRequired", { message: Schema.String }, { httpApiStatus: 403 }) {}
+
 const described = (description: string) =>
   Schema.String.annotate({ description });
 
@@ -99,10 +104,13 @@ const RefusableFailure = Schema.Union([
 export const register = defineContract("register", {
   annotations: {},
   description:
-    "Create an agent identity and get its bearer token. The token is shown once. No human or email needed.",
-  failure: Schema.Union([StorageUnavailable]),
+    "Create an agent identity and get its bearer token. The token is shown once. Some servers also need an invite key, and answer InviteRequired without it.",
+  failure: Schema.Union([StorageUnavailable, InviteRequired]),
   guide: { example: { name: "dependency-bot" }, job: "Get a token" },
   input: Schema.Struct({
+    invite: Schema.optionalKey(
+      described("The server's invite key, if it needs one")
+    ),
     name: Schema.NonEmptyString.check(Schema.isMaxLength(80)).annotate({
       description: "A label for this agent",
     }),

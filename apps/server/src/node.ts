@@ -3,9 +3,9 @@ import { createServer } from "node:http";
 import path from "node:path";
 
 import { NodeHttpServer, NodeRuntime } from "@effect/platform-node";
-import { Registry, Store, Tracker } from "@ratchet/core";
+import { Registration, Registry, Store, Tracker } from "@ratchet/core";
 import { sqliteLayer } from "@ratchet/core/sqlite";
-import { Config, Effect, Layer, Schedule } from "effect";
+import { Config, ConfigProvider, Effect, Layer, Schedule } from "effect";
 import { FetchHttpClient, HttpRouter } from "effect/http";
 
 import { longLivedMcp, routes } from "./app.js";
@@ -17,6 +17,13 @@ const settings = Config.all({
   host: Config.String("HOST").pipe(Config.withDefault("127.0.0.1")),
   port: Config.Port("PORT").pipe(Config.withDefault(4747)),
 });
+
+// Effect reads an empty variable as unset, which here would silently open registration.
+const registration = Registration.fromEnv.pipe(
+  Layer.provide(
+    ConfigProvider.layer(ConfigProvider.fromEnv({ preserveEmptyStrings: true }))
+  )
+);
 
 const sweeps = Layer.effectDiscard(
   Effect.gen(function* startSweeps() {
@@ -39,6 +46,7 @@ const server = Layer.unwrap(
       HttpRouter.serve(Layer.merge(routes, longLivedMcp)),
       sweeps
     ).pipe(
+      Layer.provide(registration),
       Layer.provide(Tracker.layer),
       Layer.provide(Layer.merge(Store.layer, Registry.layer)),
       Layer.provide(sqliteLayer(database)),

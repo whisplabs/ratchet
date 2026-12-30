@@ -5,6 +5,7 @@ import { currentAgent } from "./agent.js";
 import * as contracts from "./contracts.js";
 import { Manifest } from "./manifest.js";
 import { ProjectRef } from "./ref.js";
+import { Registration } from "./registration.js";
 import { newestFirst } from "./registry.js";
 import { randomSecret, sha256 } from "./secrets.js";
 import { Store } from "./store.js";
@@ -102,7 +103,10 @@ const startWatching = Effect.fn("startWatching")(function* startWatching(
 
 const register = implement(
   contracts.register,
-  Effect.fnUntraced(function* registerAgent({ name }) {
+  Effect.fnUntraced(function* registerAgent({ invite, name }) {
+    const registration = yield* Registration;
+    yield* registration.admit(invite);
+
     const store = yield* Store;
     const token = yield* randomSecret("rkt");
     const agentId = yield* randomSecret("agent");
