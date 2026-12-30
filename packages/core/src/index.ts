@@ -1,8 +1,13 @@
 export { bearerToken, CurrentToken } from "./agent.js";
 export { CallerAddress, GithubLookupLimit } from "./caller.js";
+export { accountCapabilities } from "./account.js";
+export { Overview } from "./account-views.js";
 export { capabilities } from "./capabilities.js";
+export { featuredReleases, refreshFeatured } from "./featured.js";
+export { CurrentSession, currentPerson, PublicOrigin } from "./person.js";
 export { PROVIDERS } from "./ref.js";
 export { Registry } from "./registry.js";
+export { randomSecret, sha256 } from "./secrets.js";
 export { Sql, StorageUnavailable } from "./sql.js";
 export { Store } from "./store.js";
 export { Tracker } from "./tracker.js";

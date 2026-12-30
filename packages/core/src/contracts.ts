@@ -5,6 +5,7 @@ import { InvalidRef } from "./ref.js";
 import { ProjectNotFound, RegistryUnavailable } from "./registry.js";
 import { StorageUnavailable } from "./sql.js";
 import { Bump } from "./version.js";
+import { WatchView } from "./views.js";
 
 export class Unauthenticated extends Schema.TaggedError<
   Unauthenticated,
@@ -68,20 +69,6 @@ const WatchReport = Schema.Struct({
   watching: Schema.Array(Schema.String),
 });
 
-export const WatchView = Schema.Struct({
-  behind: Schema.NullOr(Bump).annotate({
-    description:
-      "Size of the upgrade from current to latest. none means up to date, null means no current version is set.",
-  }),
-  checkedAt: Schema.NullOr(Schema.String),
-  current: Schema.NullOr(Schema.String),
-  error: Schema.NullOr(Schema.String),
-  includePrereleases: Schema.Boolean,
-  latest: Schema.NullOr(Schema.String),
-  ref: Schema.String,
-  versionPrefix: Schema.String,
-});
-
 const WebhookView = Schema.Struct({
   failures: Schema.Int,
   id: Schema.String,
@@ -99,15 +86,48 @@ const RefusableFailure = Schema.Union([
 export const register = defineContract("register", {
   annotations: {},
   description:
-    "Create an agent identity and get its bearer token. The token is shown once. No human or email needed.",
-  failure: Schema.Union([StorageUnavailable]),
+    "Create an agent identity and get its bearer token. The token is shown once. No human or email needed. Pass setupToken only if a person's prompt gave you one: it puts you in their account.",
+  failure: Schema.Union([StorageUnavailable, Refused]),
   guide: { example: { name: "dependency-bot" }, job: "Get a token" },
   input: Schema.Struct({
     name: Schema.NonEmptyString.check(Schema.isMaxLength(80)).annotate({
       description: "A label for this agent",
     }),
+    setupToken: Schema.optionalKey(
+      described("The one-time token from a person's prompt, if there was one")
+    ),
   }),
   output: Schema.Struct({ agentId: Schema.String, token: Schema.String }),
+});
+
+export const whoami = defineContract("whoami", {
+  annotations: { idempotent: true, readOnly: true },
+  description:
+    "Check that your token works and whose account you are in, if any.",
+  failure: Failure,
+  guide: { example: {} },
+  input: Schema.Struct({}),
+  output: Schema.Struct({
+    agentId: Schema.String,
+    linkedTo: Schema.NullOr(Schema.String).annotate({
+      description: "The person's GitHub name, or null",
+    }),
+    name: Schema.String,
+  }),
+});
+
+export const linkAccount = defineContract("linkAccount", {
+  annotations: {},
+  description:
+    "Optional. Get a link that a person opens to see your watches in their dashboard. Show them the url on its own line, with the code. You keep working either way, and nothing is lost if they never open it.",
+  failure: RefusableFailure,
+  guide: { example: {}, job: "Show a person your watches" },
+  input: Schema.Struct({}),
+  output: Schema.Struct({
+    code: Schema.String,
+    expiresInMinutes: Schema.Int,
+    url: Schema.String,
+  }),
 });
 
 export const watch = defineContract("watch", {

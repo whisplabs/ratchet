@@ -10,6 +10,7 @@ import {
 import type { StoredSession } from "@ratchet/capability/legacy-mcp";
 import {
   GithubLookupLimit,
+  refreshFeatured,
   Registry,
   Sql,
   StorageUnavailable,
@@ -29,6 +30,7 @@ import {
 } from "effect/http";
 
 import { requestScopedMcp, routes, sessionMcp } from "./app.js";
+import { githubCredentials, GithubApp } from "./auth.js";
 
 const SESSION_KEY = "session";
 
@@ -104,7 +106,7 @@ const lookupLimitLayer = Layer.effect(
   })
 ).pipe(Layer.provide(Cloudflare.Workers.RateLimitBinding));
 
-const services = Tracker.layer.pipe(
+const services = Layer.merge(Tracker.layer, GithubApp.layer).pipe(
   Layer.provide(lookupLimitLayer),
   Layer.provideMerge(Layer.merge(Store.layer, Registry.layer)),
   Layer.provide(d1Layer),
@@ -138,15 +140,25 @@ export default class RatchetWorker extends Cloudflare.Worker<RatchetWorker>()(
   "Ratchet",
   Effect.gen(function* ratchetProps() {
     const githubTokens = yield* Config.option(Config.Redacted("GITHUB_TOKENS"));
+    const githubApp = yield* Config.option(githubCredentials);
     const domain = yield* Config.option(Config.String("RATCHET_DOMAIN"));
 
     return {
       compatibility: { date: "2026-07-28" },
       dev: { port: 4748 },
       ...(Option.isSome(domain) ? { domain: domain.value } : {}),
-      env: Option.isSome(githubTokens)
-        ? { GITHUB_TOKENS: githubTokens.value }
-        : {},
+      assets: { directory: "./dist/client" },
+      env: {
+        ...(Option.isSome(githubTokens)
+          ? { GITHUB_TOKENS: githubTokens.value }
+          : {}),
+        ...(Option.isSome(githubApp)
+          ? {
+              GITHUB_CLIENT_ID: githubApp.value.id,
+              GITHUB_CLIENT_SECRET: githubApp.value.secret,
+            }
+          : {}),
+      },
       // Sweeps parse hundreds of registry answers. The default is 30 seconds of CPU.
       limits: { cpuMs: 300_000 },
       main: import.meta.url,
@@ -161,7 +173,9 @@ export default class RatchetWorker extends Cloudflare.Worker<RatchetWorker>()(
     });
     const tracker = yield* Tracker;
 
-    yield* Cloudflare.Workers.cron("*/5 * * * *", () => tracker.sweep());
+    yield* Cloudflare.Workers.cron("*/5 * * * *", () =>
+      Effect.andThen(tracker.sweep(), refreshFeatured())
+    );
 
     const app = yield* HttpRouter.toHttpEffect(
       Layer.merge(routes, requestScopedMcp).pipe(

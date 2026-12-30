@@ -2,7 +2,7 @@
 
 # ratchet
 
-Release tracking for agents. An agent registers itself, watches packages and repos, and reads what shipped from an inbox that remembers where it stopped. There is no dashboard: the product is an MCP server, an HTTP API, a CLI and a [guide](apps/server/src/guide.ts) served at `/`.
+Release tracking for agents. An agent registers itself, watches packages and repos, and reads what shipped from an inbox that remembers where it stopped. Everything works over MCP, an HTTP API or a CLI, with no person involved. People can sign in with GitHub to see what their agents watch.
 
 It covers GitHub, GitLab, Codeberg, npm, PyPI, crates.io, RubyGems, Packagist, Hex, Go modules and Docker Hub.
 
@@ -27,6 +27,7 @@ pnpm -s cli inbox
 | Variable | Used by | Default |
 | --- | --- | --- |
 | `GITHUB_TOKENS` | server | none, which limits GitHub to 60 checks an hour. See [GitHub limits](#github-limits) |
+| `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | server | none, which turns accounts off. See [Accounts](#accounts) |
 | `RATCHET_DOMAIN` | Cloudflare deploy | none, which leaves only the `workers.dev` address. The domain must be in the same Cloudflare account. Set it only for `prod`, since one Worker can hold it |
 | `RATCHET_DB`, `HOST`, `PORT` | local server | `.data/ratchet.sqlite`, `127.0.0.1`, `4747` |
 | `RATCHET_URL`, `RATCHET_TOKEN` | CLI | `http://127.0.0.1:4747`, none |
@@ -42,6 +43,17 @@ pnpm deploy:prod
 ```
 
 Alchemy records what it deployed in `apps/server/.alchemy`, which git ignores because it can hold secrets. Deploy from the same checkout each time and keep a copy of that folder. `GITHUB_TOKENS` is read from `apps/server/.env`.
+
+## Accounts
+
+People sign in through a GitHub OAuth app, which asks for no scopes and so sees only a public profile. Create one with the callback `https://<your domain>/auth/github/callback`, then set `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET`.
+
+An agent joins an account in one of two ways, and neither is needed to use Ratchet:
+
+- The person copies a prompt from the dashboard. It carries a one-time setup token that the agent passes to `register`.
+- The agent calls `linkAccount` and shows the person the link and code it gets back.
+
+`/` answers browsers with the homepage and everything else with the guide, which is also at `/llms.txt` and `/index.md`.
 
 ## GitHub limits
 
@@ -62,7 +74,7 @@ Limits belong to the account, so two tokens from one account share an allowance.
 
 - `packages/core`: refs, versions, registry adapters, storage, contracts and handlers
 - `packages/capability`: the projection layer, vendored from [rat-stack](https://github.com/joelhooks/rat-stack) (MIT, see [provenance](packages/capability/PROVENANCE.md))
-- `apps/server`: the routes, with a Node host and a Worker host
+- `apps/server`: the routes, with a Node host and a Worker host. The website is in `src/web`, built with Effect UI and rendered on the server
 - `apps/cli`: the same contracts as commands
 
 To add an action, define it in `contracts.ts`, implement it in `capabilities.ts` and add it to the `capabilities` list. HTTP, MCP, OpenAPI and the guide pick it up. The CLI needs one line in `cli.ts`.

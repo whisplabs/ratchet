@@ -35,9 +35,25 @@ const NullableString = Schema.NullOr(Schema.String);
 const AgentRow = Schema.Struct({
   cursor: Schema.Int,
   id: Schema.String,
+  /** GitHub name of the person whose account the agent is in. */
+  login: NullableString,
   name: Schema.String,
+  seen_at: Schema.NullOr(Schema.Int),
 });
 export type Agent = typeof AgentRow.Type;
+
+const PersonRow = Schema.Struct({
+  avatar_url: NullableString,
+  id: Schema.String,
+  login: Schema.String,
+});
+
+const OwnedAgentRow = Schema.Struct({
+  created_at: Schema.Int,
+  id: Schema.String,
+  name: Schema.String,
+  seen_at: Schema.NullOr(Schema.Int),
+});
 
 const ReleaseRow = Schema.Struct({
   notes: NullableString,
@@ -49,6 +65,13 @@ const ReleaseRow = Schema.Struct({
   version: Schema.String,
 });
 export type ReleaseRow = typeof ReleaseRow.Type;
+
+const VersionRow = Schema.Struct({
+  prerelease: Flag,
+  published_at: NullableString,
+  version: Schema.String,
+});
+export type VersionRow = typeof VersionRow.Type;
 
 const InboxRow = Schema.Struct({
   ...ReleaseRow.fields,
@@ -131,6 +154,59 @@ const makeStore = Effect.gen(function* makeStore() {
   return {
     ack: (agentId: string, cursor: number) =>
       run("UPDATE agents SET cursor = ? WHERE id = ?", cursor, agentId),
+    /** Starts a new link and drops the agent's earlier one, plus any that have expired. */
+    addLink: (link: {
+      readonly agentId: string;
+      readonly code: string;
+      readonly expiresAt: number;
+    }) =>
+      Effect.flatMap(Clock.currentTimeMillis, (now) =>
+        database.batch([
+          sql(
+            "DELETE FROM links WHERE agent_id = ? OR expires_at < ?",
+            link.agentId,
+            now
+          ),
+          sql(
+            "INSERT INTO links (code, agent_id, expires_at) VALUES (?, ?, ?)",
+            link.code,
+            link.agentId,
+            link.expiresAt
+          ),
+        ])
+      ),
+    addSession: (session: {
+      readonly expiresAt: number;
+      readonly personId: string;
+      readonly tokenHash: string;
+    }) =>
+      Effect.flatMap(Clock.currentTimeMillis, (now) =>
+        database.batch([
+          sql("DELETE FROM sessions WHERE expires_at < ?", now),
+          sql(
+            "INSERT INTO sessions (token_hash, person_id, expires_at) VALUES (?, ?, ?)",
+            session.tokenHash,
+            session.personId,
+            session.expiresAt
+          ),
+        ])
+      ),
+    addSetupToken: (setup: {
+      readonly expiresAt: number;
+      readonly personId: string;
+      readonly tokenHash: string;
+    }) =>
+      Effect.flatMap(Clock.currentTimeMillis, (now) =>
+        database.batch([
+          sql("DELETE FROM setup_tokens WHERE expires_at < ?", now),
+          sql(
+            "INSERT INTO setup_tokens (token_hash, person_id, expires_at) VALUES (?, ?, ?)",
+            setup.tokenHash,
+            setup.personId,
+            setup.expiresAt
+          ),
+        ])
+      ),
     addWebhook: (hook: {
       readonly agentId: string;
       readonly id: string;
@@ -150,21 +226,40 @@ const makeStore = Effect.gen(function* makeStore() {
     agentByTokenHash: (hash: string) =>
       rows(
         AgentRow,
-        "SELECT id, name, cursor FROM agents WHERE token_hash = ?",
+        `SELECT a.id, a.name, a.cursor, a.seen_at, p.login FROM agents a
+         LEFT JOIN people p ON p.id = a.person_id WHERE a.token_hash = ?`,
         hash
       ).pipe(Effect.map(([agent]) => agent)),
+    agentByLink: (code: string) =>
+      Effect.flatMap(Clock.currentTimeMillis, (now) =>
+        rows(
+          Schema.Struct({ id: Schema.String, name: Schema.String }),
+          `SELECT a.id, a.name FROM links l JOIN agents a ON a.id = l.agent_id
+           WHERE l.code = ? AND l.expires_at >= ? AND a.person_id IS NULL`,
+          code,
+          now
+        )
+      ).pipe(Effect.map(([agent]) => agent)),
+    agentsOf: (personId: string) =>
+      rows(
+        OwnedAgentRow,
+        "SELECT id, name, created_at, seen_at FROM agents WHERE person_id = ? ORDER BY created_at",
+        personId
+      ),
     createAgent: (agent: {
       readonly id: string;
       readonly name: string;
+      readonly personId: string | null;
       readonly tokenHash: string;
     }) =>
       Effect.flatMap(Clock.currentTimeMillis, (now) =>
         run(
-          "INSERT INTO agents (id, name, token_hash, created_at) VALUES (?, ?, ?, ?)",
+          "INSERT INTO agents (id, name, token_hash, created_at, person_id) VALUES (?, ?, ?, ?, ?)",
           agent.id,
           agent.name,
           agent.tokenHash,
-          now
+          now,
+          agent.personId
         )
       ),
     /** Watched projects that have waited longest for a check. */
@@ -189,6 +284,16 @@ const makeStore = Effect.gen(function* makeStore() {
         after,
         limit
       ),
+    /** Never moves an agent that already belongs to someone. */
+    linkAgent: (agentId: string, personId: string) =>
+      database.batch([
+        sql(
+          "UPDATE agents SET person_id = ? WHERE id = ? AND person_id IS NULL",
+          personId,
+          agentId
+        ),
+        sql("DELETE FROM links WHERE agent_id = ?", agentId),
+      ]),
     markChecked: (key: string) =>
       Effect.flatMap(Clock.currentTimeMillis, (now) =>
         run(
@@ -206,7 +311,20 @@ const makeStore = Effect.gen(function* makeStore() {
           key
         )
       ),
+    markSeen: (agentId: string, now: number) =>
+      run("UPDATE agents SET seen_at = ? WHERE id = ?", now, agentId),
     maxSeq,
+    personBySession: (tokenHash: string) =>
+      Effect.flatMap(Clock.currentTimeMillis, (now) =>
+        rows(
+          PersonRow,
+          `SELECT p.id, p.login, p.avatar_url FROM sessions s
+           JOIN people p ON p.id = s.person_id
+           WHERE s.token_hash = ? AND s.expires_at >= ?`,
+          tokenHash,
+          now
+        )
+      ).pipe(Effect.map(([person]) => person)),
     project: (key: string) =>
       rows(
         ProjectRow,
@@ -215,6 +333,15 @@ const makeStore = Effect.gen(function* makeStore() {
       ).pipe(Effect.map(([project]) => project)),
     releases: (key: string) =>
       rows(ReleaseRow, "SELECT * FROM releases WHERE project_key = ?", key),
+    removeAgent: (agentId: string) =>
+      database.batch([
+        sql("DELETE FROM watches WHERE agent_id = ?", agentId),
+        sql("DELETE FROM webhooks WHERE agent_id = ?", agentId),
+        sql("DELETE FROM links WHERE agent_id = ?", agentId),
+        sql("DELETE FROM agents WHERE id = ?", agentId),
+      ]),
+    removeSession: (tokenHash: string) =>
+      run("DELETE FROM sessions WHERE token_hash = ?", tokenHash),
     removeWatch: (agentId: string, key: string) =>
       run(
         "DELETE FROM watches WHERE agent_id = ? AND project_key = ?",
@@ -269,6 +396,36 @@ const makeStore = Effect.gen(function* makeStore() {
             id
           ),
     /** Re-watching keeps the original start, so pending inbox items survive a settings change. */
+    /** Spends a setup token and returns whose it was, or undefined if it cannot be used. */
+    takeSetupToken: (tokenHash: string) =>
+      Effect.flatMap(Clock.currentTimeMillis, (now) =>
+        rows(
+          Schema.Struct({ person_id: Schema.String }),
+          "DELETE FROM setup_tokens WHERE token_hash = ? AND expires_at >= ? RETURNING person_id",
+          tokenHash,
+          now
+        )
+      ).pipe(Effect.map(([setup]) => setup?.person_id)),
+    /** Creates the person on first sign-in and keeps their GitHub name and picture current. */
+    upsertPerson: (person: {
+      readonly avatarUrl: string | null;
+      readonly githubId: number;
+      readonly id: string;
+      readonly login: string;
+    }) =>
+      Effect.flatMap(Clock.currentTimeMillis, (now) =>
+        rows(
+          PersonRow,
+          `INSERT INTO people (id, github_id, login, avatar_url, created_at) VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT (github_id) DO UPDATE SET login = excluded.login, avatar_url = excluded.avatar_url
+           RETURNING id, login, avatar_url`,
+          person.id,
+          person.githubId,
+          person.login,
+          person.avatarUrl,
+          now
+        )
+      ).pipe(Effect.map(([saved]) => saved?.id ?? person.id)),
     upsertWatches: (agentId: string, watches: readonly NewWatch[]) =>
       Effect.flatMap(maxSeq, (start) =>
         database.batch(
@@ -297,6 +454,13 @@ const makeStore = Effect.gen(function* makeStore() {
          FROM watches w JOIN projects p ON p.key = w.project_key
          WHERE w.agent_id = ? ORDER BY w.project_key`,
         agentId
+      ),
+    /** A project's releases without their notes, which can run to megabytes. */
+    versions: (key: string) =>
+      rows(
+        VersionRow,
+        "SELECT version, published_at, prerelease FROM releases WHERE project_key = ?",
+        key
       ),
     webhooks: (agentId: string) =>
       rows(WebhookRow, "SELECT * FROM webhooks WHERE agent_id = ?", agentId),

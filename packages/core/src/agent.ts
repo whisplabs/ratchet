@@ -1,4 +1,4 @@
-import { Context, Effect } from "effect";
+import { Clock, Context, Effect } from "effect";
 
 import { Unauthenticated } from "./contracts.js";
 import { sha256 } from "./secrets.js";
@@ -9,6 +9,9 @@ export const CurrentToken = Context.Reference<string | null>(
   "@ratchet/core/CurrentToken",
   { defaultValue: () => null }
 );
+
+/** Often enough for a dashboard, without a write on every call. */
+const SEEN_EVERY = 5 * 60_000;
 
 export const bearerToken = (header: string | undefined) =>
   /^Bearer\s+(?<token>\S+)$/iu.exec(header ?? "")?.groups?.token ?? null;
@@ -26,11 +29,18 @@ export const currentAgent = Effect.gen(function* currentAgent() {
   const store = yield* Store;
   const agent = yield* store.agentByTokenHash(yield* sha256(token));
 
-  return (
-    agent ??
-    (yield* new Unauthenticated({
+  if (agent === undefined) {
+    return yield* new Unauthenticated({
       message:
         "That token is not recognised. Check it was copied whole, or call register for a new identity.",
-    }))
-  );
+    });
+  }
+
+  const now = yield* Clock.currentTimeMillis;
+
+  if (agent.seen_at === null || now - agent.seen_at > SEEN_EVERY) {
+    yield* store.markSeen(agent.id, now);
+  }
+
+  return agent;
 });

@@ -1,122 +1,44 @@
 import { implement } from "@ratchet/capability";
-import { Effect, Result } from "effect";
+import { Clock, Effect } from "effect";
 
 import { currentAgent } from "./agent.js";
 import * as contracts from "./contracts.js";
 import { Manifest } from "./manifest.js";
 import { ProjectRef } from "./ref.js";
-import { newestFirst } from "./registry.js";
-import { randomSecret, sha256 } from "./secrets.js";
+import { PublicOrigin } from "./person.js";
+import { randomCode, randomSecret, sha256 } from "./secrets.js";
 import { Store } from "./store.js";
-import type { ReleaseRow } from "./store.js";
 import { toInboxItem, Tracker } from "./tracker.js";
 import { Version } from "./version.js";
+import { newest, startWatching, watchViews } from "./watching.js";
 
-const MAX_WATCHES = 1000;
 const MAX_WEBHOOKS = 5;
 const MAX_IMPORT = 50;
 
-type WatchRequest = (typeof contracts.watch.input.Type)["projects"][number];
-
-const newest = (rows: readonly ReleaseRow[]) =>
-  rows.toSorted((left, right) =>
-    newestFirst(
-      { publishedAt: left.published_at, version: left.version },
-      { publishedAt: right.published_at, version: right.version }
-    )
-  );
-
-const top = (versions: readonly string[]) =>
-  versions
-    .filter((version) => Version.parse(version) !== undefined)
-    .reduce<string | null>(
-      (best, version) =>
-        best === null || (Version.compare(version, best) ?? 0) > 0
-          ? version
-          : best,
-      null
-    );
-
-/**
- * The highest version, which can differ from the newest when old lines get patches.
- * Names that start with the number win, so `12.3.1` beats `preview-react19`.
- */
-const highest = (versions: readonly string[]) =>
-  top(versions.filter((version) => /^v?\d/iu.test(version))) ??
-  top(versions) ??
-  versions[0] ??
-  null;
-
-const startWatching = Effect.fn("startWatching")(function* startWatching(
-  requests: readonly WatchRequest[]
-) {
-  const agent = yield* currentAgent;
-  const store = yield* Store;
-  const tracker = yield* Tracker;
-  const existing = yield* store.watches(agent.id);
-
-  if (existing.length + requests.length > MAX_WATCHES) {
-    return yield* new contracts.Refused({
-      message: `An agent can watch ${MAX_WATCHES} projects and you watch ${existing.length}. Nothing was added. Unwatch some first.`,
-    });
-  }
-
-  const outcomes = yield* Effect.forEach(
-    requests,
-    (request) =>
-      Effect.fromResult(ProjectRef.parse(request.ref)).pipe(
-        Effect.tap(tracker.ensureFresh),
-        Effect.map((ref) => ({ ref, request })),
-        Effect.catchTags({
-          InvalidRef: (error) => Effect.fail(error),
-          ProjectNotFound: (error) => Effect.fail(error),
-          RegistryUnavailable: (error) => Effect.fail(error),
-        }),
-        Effect.result
-      ),
-    { concurrency: 5 }
-  );
-
-  const failed: (typeof contracts.WatchFailure.Type)[] = [];
-  const ready = new Map<string, WatchRequest>();
-
-  for (const [index, outcome] of outcomes.entries()) {
-    if (Result.isSuccess(outcome)) {
-      ready.set(outcome.success.ref.key, outcome.success.request);
-    } else if (outcome.failure._tag === "StorageUnavailable") {
-      return yield* outcome.failure;
-    } else {
-      failed.push({
-        error: outcome.failure._tag,
-        message: outcome.failure.message,
-        ref: requests[index]?.ref ?? outcome.failure.ref,
-      });
-    }
-  }
-
-  yield* store.upsertWatches(
-    agent.id,
-    Array.from(ready, ([key, request]) => ({
-      current: request.current ?? null,
-      includePrereleases: request.includePrereleases ?? false,
-      key,
-      versionPrefix: request.versionPrefix ?? "",
-    }))
-  );
-
-  return { failed, watching: [...ready.keys()] };
-});
-
 const register = implement(
   contracts.register,
-  Effect.fnUntraced(function* registerAgent({ name }) {
+  Effect.fnUntraced(function* registerAgent({ name, setupToken }) {
     const store = yield* Store;
+
+    const personId =
+      setupToken === undefined
+        ? null
+        : yield* store.takeSetupToken(yield* sha256(setupToken));
+
+    if (personId === undefined) {
+      return yield* new contracts.Refused({
+        message:
+          "That setup token has expired or was already used. No agent was created. Ask the person for a fresh prompt from their dashboard, or register without setupToken and call linkAccount.",
+      });
+    }
+
     const token = yield* randomSecret("rkt");
     const agentId = yield* randomSecret("agent");
 
     yield* store.createAgent({
       id: agentId,
       name,
+      personId,
       tokenHash: yield* sha256(token),
     });
 
@@ -124,14 +46,56 @@ const register = implement(
   })
 );
 
+const LINK_MINUTES = 15;
+
+const whoami = implement(
+  contracts.whoami,
+  Effect.fnUntraced(function* describeAgent() {
+    const { id, login, name } = yield* currentAgent;
+
+    return { agentId: id, linkedTo: login, name };
+  })
+);
+
+const linkAccount = implement(
+  contracts.linkAccount,
+  Effect.fnUntraced(function* startLink() {
+    const agent = yield* currentAgent;
+
+    if (agent.login !== null) {
+      return yield* new contracts.Refused({
+        message: `You are already linked to ${agent.login}'s account. Nothing to do.`,
+      });
+    }
+
+    const store = yield* Store;
+    const code = yield* randomCode;
+    const now = yield* Clock.currentTimeMillis;
+
+    yield* store.addLink({
+      agentId: agent.id,
+      code,
+      expiresAt: now + LINK_MINUTES * 60_000,
+    });
+
+    const shown = `${code.slice(0, 4)}-${code.slice(4)}`;
+
+    return {
+      code: shown,
+      expiresInMinutes: LINK_MINUTES,
+      url: `${yield* PublicOrigin}/connect?code=${shown}`,
+    };
+  })
+);
+
 const watch = implement(contracts.watch, ({ projects }) =>
-  startWatching(projects)
+  Effect.flatMap(currentAgent, ({ id }) => startWatching(id, projects))
 );
 
 const importManifest = implement(
   contracts.importManifest,
   Effect.fnUntraced(function* importDependencies({ content, filename }) {
-    yield* currentAgent;
+    const agent = yield* currentAgent;
 
     const parsed = yield* Effect.fromResult(
       Manifest.parse(filename, content)
@@ -141,7 +105,7 @@ const importManifest = implement(
       current === null ? { ref } : { current, ref }
     );
 
-    const report = yield* startWatching(requests.slice(0, MAX_IMPORT));
+    const report = yield* startWatching(agent.id, requests.slice(0, MAX_IMPORT));
 
     return {
       ...report,
@@ -166,41 +130,8 @@ const listWatches = implement(
   contracts.listWatches,
   Effect.fnUntraced(function* viewWatches() {
     const agent = yield* currentAgent;
-    const store = yield* Store;
-    const rows = yield* store.watches(agent.id);
 
-    const watches = yield* Effect.forEach(rows, (row) =>
-      Effect.map(store.releases(row.project_key), (found) => {
-        const latest = highest(
-          newest(found)
-            .filter(
-              ({ prerelease, version }) =>
-                version.startsWith(row.version_prefix) &&
-                (row.include_prereleases === 1 || prerelease === 0)
-            )
-            .map(({ version }) => version)
-        );
-
-        return {
-          behind:
-            latest === null || row.current_version === null
-              ? null
-              : Version.bump(row.current_version, latest),
-          checkedAt:
-            row.checked_at === null
-              ? null
-              : new Date(row.checked_at).toISOString(),
-          current: row.current_version,
-          error: row.error,
-          includePrereleases: row.include_prereleases === 1,
-          latest,
-          ref: row.project_key,
-          versionPrefix: row.version_prefix,
-        };
-      })
-    );
-
-    return { watches };
+    return { watches: yield* watchViews(agent.id) };
   })
 );
 
@@ -356,6 +287,8 @@ const removeWebhook = implement(
 /** Every action Ratchet offers. HTTP, MCP, the CLI and the agent guide are all projected from this list. */
 export const capabilities = [
   register,
+  whoami,
+  linkAccount,
   importManifest,
   watch,
   unwatch,

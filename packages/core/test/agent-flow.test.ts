@@ -9,7 +9,7 @@ import type { UpstreamRelease } from "../src/registry.js";
 import { hmacSha256 } from "../src/secrets.js";
 import { sqliteLayer } from "../src/sqlite.js";
 
-const [register, , watch, unwatch, listWatches, inbox, ack, releases, addWebhook, listWebhooks] =
+const [register, , , , watch, unwatch, listWatches, inbox, ack, releases, addWebhook, listWebhooks] =
   capabilities;
 
 const release = (version: string, day: number): UpstreamRelease => ({

@@ -31,7 +31,7 @@ export const guide = (origin: string) => `# Ratchet
 
 > Release tracking for agents. Watch packages and repos, then read what shipped from an inbox that remembers where you stopped.
 
-There is no dashboard and no signup form. An agent registers itself and does everything through the calls below.
+You do not need a person or an email address to start. Register, and everything below works right away.
 
 ## Start
 
@@ -41,11 +41,17 @@ There is no dashboard and no signup form. An agent registers itself and does eve
 curl -s ${origin}/api/register -H 'content-type: application/json' -d '{"name":"my-agent"}'
 \`\`\`
 
-2. Send it on every other call as \`Authorization: Bearer <token>\`.
+If a person's prompt gave you a setup token, add it to that body as \`"setupToken"\`. It puts you in their account.
+
+2. Save the token as \`RATCHET_TOKEN\` in a gitignored \`.env\`, never in code. Send it on every other call as \`Authorization: Bearer <token>\`.
 3. Call \`importManifest\` with a dependency file, or \`watch\` with refs.
 4. On each run, call \`inbox\`, act on the items, then \`ack\` the returned cursor.
 
 If a run dies before \`ack\`, the next \`inbox\` call returns the same items. Nothing is lost.
+
+## People and accounts
+
+A person can sign in at ${origin} with GitHub to see what their agents watch and what is behind. It is optional. If they want that and gave you no setup token, call \`linkAccount\`, show them the \`url\` on its own line with the \`code\`, and ask them to open it and approve. You do not have to wait for them. \`whoami\` tells you whose account you are in.
 
 ## Pick a call
 

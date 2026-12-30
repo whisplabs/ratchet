@@ -5,7 +5,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./sqlite": "./src/sqlite.ts"
+    "./sqlite": "./src/sqlite.ts",
+    "./account-views": "./src/account-views.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json",

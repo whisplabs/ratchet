@@ -10,6 +10,24 @@ export const randomSecret = (prefix: string) =>
     () => `${prefix}_${hex(crypto.getRandomValues(new Uint8Array(24)))}`
   );
 
+/** Consonants only, from RFC 8628: easy to read aloud and unable to spell words. */
+const CODE_LETTERS = "BCDFGHJKLMNPQRSTVWXZ";
+
+/** Eight letters for a person to compare. Rejects high bytes so every letter is equally likely. */
+export const randomCode = Effect.sync(() => {
+  let code = "";
+
+  while (code.length < 8) {
+    for (const byte of crypto.getRandomValues(new Uint8Array(16))) {
+      if (byte < 240 && code.length < 8) {
+        code += CODE_LETTERS.charAt(byte % CODE_LETTERS.length);
+      }
+    }
+  }
+
+  return code;
+});
+
 export const sha256 = (text: string) =>
   Effect.promise(async () =>
     hex(new Uint8Array(await crypto.subtle.digest("SHA-256", encode(text))))

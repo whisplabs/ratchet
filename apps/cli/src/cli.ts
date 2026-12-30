@@ -13,6 +13,8 @@ const root = Command.make("ratchet").pipe(
   ),
   Command.withSubcommands([
     toCommand(remote(contracts.register)),
+    toCommand(remote(contracts.whoami)),
+    toCommand(remote(contracts.linkAccount)),
     toCommand(remote(contracts.importManifest)),
     toCommand(remote(contracts.watch)),
     toCommand(remote(contracts.unwatch), { positional: ["ref"] }),

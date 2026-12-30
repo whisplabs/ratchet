@@ -1,9 +1,12 @@
 import { toHttpApi, toToolkit } from "@ratchet/capability";
 import {
+  accountCapabilities,
   bearerToken,
   CallerAddress,
   capabilities,
+  CurrentSession,
   CurrentToken,
+  PublicOrigin,
   RATCHET_VERSION,
 } from "@ratchet/core";
 import { Effect, Layer, Schema, SchemaIssue } from "effect";
@@ -12,7 +15,9 @@ import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { HttpApiBuilder } from "effect/http-api";
 import type { HttpApiError } from "effect/http-api";
 
-import { guide } from "./guide.js";
+import { sessionToken } from "./auth.js";
+import { isSameOrigin, originOf } from "./origin.js";
+import { pages } from "./pages.js";
 
 const InvalidInput = Schema.Struct({
   _tag: Schema.Literal("InvalidInput"),
@@ -46,16 +51,31 @@ const api = toHttpApi("Ratchet", capabilities, {
 });
 const tools = toToolkit(capabilities);
 
+// What the dashboard calls. It acts with a person's session, so it is not part of the agents' API.
+const accountApi = toHttpApi("RatchetAccount", accountCapabilities, {
+  decodeRefusal: { body: InvalidInput, render: refuseInput },
+  prefix: "/account",
+});
+
 // Cloudflare sets this header itself, so a caller cannot forge it there. Other hosts apply no limit.
 const callerAddress = (headers: Readonly<Record<string, string | undefined>>) =>
   headers["cf-connecting-ip"] ?? null;
 
 const httpAuth = HttpRouter.middleware(
   (respond) =>
-    Effect.flatMap(HttpServerRequest.HttpServerRequest, ({ headers }) =>
+    Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) =>
       respond.pipe(
-        Effect.provideService(CurrentToken, bearerToken(headers.authorization)),
-        Effect.provideService(CallerAddress, callerAddress(headers))
+        Effect.provideService(
+          CurrentToken,
+          bearerToken(request.headers.authorization)
+        ),
+        Effect.provideService(CallerAddress, callerAddress(request.headers)),
+        Effect.provideService(PublicOrigin, originOf(request)),
+        // A request sent from another site is treated as signed out, whatever cookies it carries.
+        Effect.provideService(
+          CurrentSession,
+          isSameOrigin(request) ? sessionToken(request) : null
+        )
       )
     ),
   { global: true }
@@ -65,26 +85,15 @@ const apiRoutes = HttpApiBuilder.layer(api.api, {
   openapiPath: "/openapi.json",
 }).pipe(Layer.provide(api.layer));
 
-const guideRoute = (path: "/" | "/llms.txt") =>
-  HttpRouter.add(
-    "GET",
-    path,
-    Effect.map(HttpServerRequest.HttpServerRequest, (request) => {
-      const host = request.headers.host ?? "localhost";
-      const scheme =
-        request.headers["x-forwarded-proto"] ??
-        (/^(?:localhost|127\.)/u.test(host) ? "http" : "https");
-
-      return HttpServerResponse.text(guide(`${scheme}://${host}`), {
-        contentType: "text/markdown; charset=utf-8",
-      });
-    })
-  );
+const accountRoutes = HttpApiBuilder.layer(accountApi.api).pipe(
+  Layer.provide(accountApi.layer)
+);
 
 const mcpAuth = McpServer.middleware((call, { headers }) =>
   call.pipe(
     Effect.provideService(CurrentToken, bearerToken(headers.authorization)),
-    Effect.provideService(CallerAddress, callerAddress(headers))
+    Effect.provideService(CallerAddress, callerAddress(headers)),
+    Effect.provideService(PublicOrigin, originOf({ headers }))
   )
 );
 
@@ -110,8 +119,8 @@ export const sessionProtocols = [
 /** Every route except /mcp, whose transport depends on the host. */
 export const routes = Layer.mergeAll(
   apiRoutes,
-  guideRoute("/"),
-  guideRoute("/llms.txt"),
+  accountRoutes,
+  pages,
   httpAuth
 );
 
