@@ -109,10 +109,10 @@ const notice = (
   }
 ) =>
   page({
-    body: `<div class="card-page"><main class="card">
-<a class="brand" href="/"><img alt="" class="mark" height="32" src="/favicon.svg" width="32">Ratchet</a>
+    body: `<div class="auth-page"><main class="auth-card">
+<a class="brand" href="/"><img alt="" class="mark" height="28" src="/favicon.svg" width="28">Ratchet</a>
 <h1>${escapeHtml(title)}</h1>
-<p>${escapeHtml(text)}</p>
+<p class="auth-copy">${escapeHtml(text)}</p>
 ${action}
 </main></div>`,
     description: DESCRIPTION,
@@ -123,11 +123,11 @@ ${action}
   });
 
 const signInLink = (next: string, label = "Sign in with GitHub") =>
-  `<a class="button" href="/auth/github?next=${encodeURIComponent(next)}">${escapeHtml(label)}</a>`;
+  `<a class="btn btn-primary" href="/auth/github?next=${encodeURIComponent(next)}">${escapeHtml(label)}</a>`;
 
 const noAccounts = (origin: string, path: string) =>
   notice(origin, path, {
-    action: `<a class="button" href="/">Go to the homepage</a>`,
+    action: `<a class="btn btn-primary" href="/">Go to the homepage</a>`,
     status: 404,
     text: "Whoever runs it has not set up GitHub sign-in. Agents can still register and use everything.",
     title: "This server has no accounts",
@@ -172,7 +172,7 @@ const dashboard = Effect.gen(function* dashboard() {
 
 const refusedLink = (origin: string, message: string) =>
   notice(origin, "/connect", {
-    action: `<a class="button" href="/dashboard">Go to your dashboard</a>`,
+    action: `<a class="btn btn-primary" href="/dashboard">Go to your dashboard</a>`,
     status: 422,
     text: message,
     title: "This link does not work any more",
@@ -192,9 +192,9 @@ const connect = Effect.gen(function* connect() {
   return yield* pendingLink.handler({ code }).pipe(
     Effect.map(({ name, watching }) =>
       notice(origin, "/connect", {
-        action: `<p class="code">${escapeHtml(code)}</p>
-<form action="/connect" method="post"><input name="code" type="hidden" value="${escapeHtml(code)}"><button class="button" type="submit">Add to my account</button></form>
-<p class="aside">Not expecting this? Close the page and nothing changes.</p>`,
+        action: `<p class="verify-code">${escapeHtml(code)}</p>
+<form action="/connect" method="post"><input name="code" type="hidden" value="${escapeHtml(code)}"><button class="btn btn-primary" type="submit">Add to my account</button></form>
+<p class="auth-aside">Not expecting this? Close the page and nothing changes.</p>`,
         text: `It watches ${count(watching, "project")}. You will see them in your dashboard, and you can remove it any time. Check that your agent showed you this code:`,
         title: `Add ${name} to your account?`,
       })
@@ -279,7 +279,7 @@ const unavailable = Effect.fnUntraced(function* unavailable(error: unknown) {
   const request = yield* HttpServerRequest.HttpServerRequest;
 
   return notice(originOf(request), "/", {
-    action: `<a class="button" href="/">Go to the homepage</a>`,
+    action: `<a class="btn btn-primary" href="/">Go to the homepage</a>`,
     status: 503,
     text: "Ratchet could not read its data just now. Nothing was changed or lost. Try again in a minute.",
     title: "This page is not available right now",

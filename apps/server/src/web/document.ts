@@ -49,7 +49,7 @@ export const page = ({
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escapeHtml(title)}</title>
 <meta name="description" content="${escapeHtml(description)}">
-<meta name="theme-color" content="#0a6b36">
+<meta name="theme-color" content="#fafafa">
 <link rel="canonical" href="${escapeHtml(origin + path)}">
 <link rel="alternate" type="text/markdown" href="${escapeHtml(origin)}/index.md" title="Ratchet's guide for agents, in Markdown">
 <link rel="describedby" href="/llms.txt">

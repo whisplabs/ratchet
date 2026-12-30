@@ -6,7 +6,7 @@ import { Html } from "effect/ui/html";
 import { AccountClient } from "./account-client.js";
 import { copyText } from "./clipboard.js";
 import { agentPrompt, count, day } from "./copy.js";
-import { mark } from "./wheel.js";
+import { checkIcon, copyIcon, mark } from "./icons.js";
 
 type AgentRow = (typeof Overview.Type)["agents"][number];
 type WatchRow = AgentRow["watches"][number];
@@ -96,19 +96,22 @@ const watchRow = (h: DashboardHtml, agent: AgentRow, watch: WatchRow, busy: bool
     h.th
       .attr("scope", "row")
       .children(
-        watch.ref,
-        watch.error !== null && h.span.class("note").children(watch.error)
+        h.span.class("pkg-name mono").children(watch.ref),
+        watch.error !== null && h.span.class("pkg-error").children(watch.error)
       ),
-    h.td(watch.current ?? "Not set"),
-    h.td(watch.latest ?? "None yet"),
-    h.td
-      .class(`step step-${watch.behind ?? "unset"}`)
-      .children(watch.behind === null ? "" : STEP[watch.behind]),
+    h.td.class("mono muted-cell").children(watch.current ?? "Not set"),
+    h.td.class("mono").children(watch.latest ?? "None yet"),
+    h.td(
+      watch.behind !== null &&
+        h.span
+          .class(`badge badge-${watch.behind}`)
+          .children(STEP[watch.behind])
+    ),
     h.td.class("row-action").children(
       h.button
         .attrs({
           "aria-label": `Stop watching ${watch.ref}`,
-          class: "quiet",
+          class: "text-btn",
           type: "button",
         })
         .disabled(busy)
@@ -119,22 +122,24 @@ const watchRow = (h: DashboardHtml, agent: AgentRow, watch: WatchRow, busy: bool
 
 const removal = (h: DashboardHtml, agent: AgentRow, asking: boolean, busy: boolean) =>
   asking
-    ? h.div.class("confirm").children(
+    ? h.div.class("confirm-bar").children(
         h.p(
           `Remove ${agent.name}? Its token stops working and its watches are deleted.`
         ),
-        h.button
-          .attrs({ class: "button button-danger", type: "button" })
-          .disabled(busy)
-          .on("click", Message.PressedRemove({ agentId: agent.id }))
-          .children("Remove agent"),
-        h.button
-          .attrs({ class: "quiet", type: "button" })
-          .on("click", Message.CancelledRemove())
-          .children("Keep it")
+        h.div.class("confirm-actions").children(
+          h.button
+            .attrs({ class: "btn btn-danger btn-sm", type: "button" })
+            .disabled(busy)
+            .on("click", Message.PressedRemove({ agentId: agent.id }))
+            .children("Remove agent"),
+          h.button
+            .attrs({ class: "btn btn-secondary btn-sm", type: "button" })
+            .on("click", Message.CancelledRemove())
+            .children("Keep it")
+        )
       )
     : h.button
-        .attrs({ class: "quiet", type: "button" })
+        .attrs({ class: "text-btn text-btn-danger", type: "button" })
         .on("click", Message.PressedAskRemove({ agentId: agent.id }))
         .children("Remove agent");
 
@@ -154,25 +159,28 @@ const agentSection = (
   return h.section
     .key(agent.id)
     .attr("aria-label", agent.name)
-    .class("agent")
+    .class("agent-card")
     .children(
       h.div.class("agent-head").children(
-        h.h2(agent.name),
-        h.p(
-          agent.seenAt === null
-            ? "Has not checked in yet"
-            : `Last active ${day(agent.seenAt)}`
+        h.div.class("agent-title-group").children(
+          h.h2(agent.name),
+          h.p.class("agent-meta").children(
+            agent.seenAt === null
+              ? "Has not checked in yet"
+              : `Last active ${day(agent.seenAt)}`
+          )
         ),
-        removal(h, agent, model.removing, model.busy)
+        !model.removing && removal(h, agent, false, model.busy)
       ),
+      model.removing && removal(h, agent, true, model.busy),
       sorted.length === 0
         ? h.p
-            .class("empty")
+            .class("agent-empty")
             .children(
               "Not watching anything yet. Add a project below, or ask your agent to import a dependency file."
             )
-        : h.div.class("sheet-scroll").children(
-            h.table.class("sheet").children(
+        : h.div.class("table-scroll").children(
+            h.table.class("data-table").children(
               h.thead(
                 h.tr(
                   ...["Project", "You run", "Latest", "Step"].map((title) =>
@@ -187,15 +195,16 @@ const agentSection = (
             )
           ),
       h.form
-        .class("add")
+        .class("agent-add")
         .on("submit", Message.SubmittedRef({ agentId: agent.id }))
         .children(
           h.label
-            .attr("for", `add-${agent.id}`)
-            .children("Watch another project"),
+            .attrs({ class: "add-label", for: `add-${agent.id}` })
+            .children("Watch project"),
           h.input
             .attrs({
               autocomplete: "off",
+              class: "text-input",
               id: `add-${agent.id}`,
               name: "ref",
               placeholder: "npm:react or a project URL",
@@ -206,7 +215,7 @@ const agentSection = (
               Message.EditedRef({ agentId: agent.id, ref: value })
             ),
           h.button
-            .attrs({ class: "button button-plain", type: "submit" })
+            .attrs({ class: "btn btn-primary btn-sm", type: "submit" })
             .disabled(model.busy || model.draft.trim() === "")
             .children("Watch")
         )
@@ -288,47 +297,62 @@ export const DashboardPage = Html.component({
     const behind = watches.filter(isBehind).length;
     const busy = h.isRunning(Apply);
 
-    return h.div.class("dashboard").children(
-      h.header.class("bar").children(
-        h.a.attrs({ class: "brand", href: "/" }).children(mark(h), "Ratchet"),
-        h.nav.children(
-          h.span.class("person").children(
-            person.avatarUrl !== null &&
-              h.img.attrs({
-                alt: "",
-                height: "28",
-                src: person.avatarUrl,
-                width: "28",
-              }),
-            person.login
-          ),
-          h.form
-            .attrs({ action: "/auth/sign-out", method: "post" })
-            .children(h.button.attr("type", "submit").children("Sign out"))
+    return h.div.class("page dashboard").children(
+      h.header.class("topbar").children(
+        h.div.class("topbar-inner").children(
+          h.a.attrs({ class: "brand", href: "/" }).children(mark(h), "Ratchet"),
+          h.nav.class("topnav").children(
+            h.span.class("person").children(
+              person.avatarUrl !== null &&
+                h.img.attrs({
+                  alt: "",
+                  class: "avatar",
+                  height: "24",
+                  src: person.avatarUrl,
+                  width: "24",
+                }),
+              person.login
+            ),
+            h.form
+              .attrs({ action: "/auth/sign-out", method: "post" })
+              .children(
+                h.button
+                  .attrs({ class: "btn btn-secondary btn-sm", type: "submit" })
+                  .children("Sign out")
+              )
+          )
         )
       ),
-      h.main.children(
+      h.main.class("dashboard-main").children(
         linked !== null &&
           h.p
-            .attrs({ class: "notice", role: "status" })
+            .attrs({ class: "banner banner-ok", role: "status" })
             .children(`${linked} is now in your account.`),
         error !== null &&
-          h.p.attrs({ class: "notice notice-bad", role: "alert" }).children(error),
-        h.div.class("summary").children(
+          h.p.attrs({ class: "banner banner-error", role: "alert" }).children(error),
+        h.div.class("dash-head").children(
           h.h1(
             watches.length === 0
               ? agents.length === 0
                 ? "Connect your first agent"
                 : "Nothing is being watched yet"
               : behind === 0
-                ? "Everything with a known version is up to date"
+                ? "Everything is up to date"
                 : `${behind} of ${count(watches.length, "project")} ${behind === 1 ? "is" : "are"} behind`
           ),
           h.button
-            .attrs({ class: "quiet", type: "button" })
+            .attrs({
+              "aria-busy": busy ? "true" : "false",
+              class: "btn btn-secondary btn-sm",
+              type: "button",
+            })
             .disabled(busy)
             .on("click", Message.PressedRefresh())
-            .children(busy ? "Updating" : "Refresh")
+            .children(
+              busy && h.span.attrs({ "aria-hidden": "true", class: "spinner spinner-sm" }),
+              busy && h.span.class("sr-only").children("Refreshing"),
+              "Refresh"
+            )
         ),
         ...agents.map((agent) =>
           agentSection(h, agent, {
@@ -337,17 +361,33 @@ export const DashboardPage = Html.component({
             removing: removing === agent.id,
           })
         ),
-        h.section.class("connect-agent").children(
-          h.h2(agents.length === 0 ? "Paste a prompt to your agent" : "Connect another agent"),
-          h.p(
-            "The copied prompt carries a one-time setup token, so the agent shows up here as soon as it registers. It works once, for 15 minutes."
+        h.section.class("connect-card").children(
+          h.div.class("connect-head").children(
+            h.h2(
+              agents.length === 0
+                ? "Paste a prompt to your agent"
+                : "Connect another agent"
+            ),
+            h.p(
+              "The copied prompt carries a one-time setup token, so the agent appears here as soon as it registers. It works once, for 15 minutes."
+            )
           ),
-          h.pre.attr("tabindex", "0").children(agentPrompt(origin, "added when you copy")),
-          h.button
-            .attrs({ class: "button", type: "button" })
-            .disabled(h.isRunning(CopyPrompt))
-            .on("click", Message.PressedCopy())
-            .children(waitingSince === null ? "Copy prompt" : "Copy a new prompt"),
+          h.div.class("prompt-box").children(
+            h.div.class("prompt-bar").children(
+              h.span.class("prompt-label").children("One-time setup prompt"),
+              h.button
+                .attrs({ class: "btn btn-primary btn-sm", type: "button" })
+                .disabled(h.isRunning(CopyPrompt))
+                .on("click", Message.PressedCopy())
+                .children(
+                  waitingSince !== null ? checkIcon(h) : copyIcon(h),
+                  waitingSince === null ? "Copy prompt" : "Copy a new prompt"
+                )
+            ),
+            h.pre
+              .attrs({ class: "prompt-code", tabindex: "0" })
+              .children(agentPrompt(origin, "added when you copy"))
+          ),
           waitingSince !== null &&
             h.p
               .attrs({ class: "waiting", role: "status" })
@@ -356,9 +396,11 @@ export const DashboardPage = Html.component({
                 "Copied. Paste it to your agent and it will appear here."
               ),
           h.p
-            .class("aside")
+            .class("connect-aside")
             .children(
-              "Already have an agent running? Ask it to call linkAccount and open the link it gives you."
+              "Already have an agent running? Ask it to call ",
+              h.code("linkAccount"),
+              " and open the link it gives you."
             )
         )
       )
