@@ -26,8 +26,7 @@ const newest = (rows: readonly ReleaseRow[]) =>
     )
   );
 
-/** The highest version, which can differ from the newest when old lines get patches. Tags without a number only count when nothing else exists. */
-const highest = (versions: readonly string[]) =>
+const top = (versions: readonly string[]) =>
   versions
     .filter((version) => Version.parse(version) !== undefined)
     .reduce<string | null>(
@@ -36,7 +35,15 @@ const highest = (versions: readonly string[]) =>
           ? version
           : best,
       null
-    ) ??
+    );
+
+/**
+ * The highest version, which can differ from the newest when old lines get patches.
+ * Names that start with the number win, so `12.3.1` beats `preview-react19`.
+ */
+const highest = (versions: readonly string[]) =>
+  top(versions.filter((version) => /^v?\d/iu.test(version))) ??
+  top(versions) ??
   versions[0] ??
   null;
 

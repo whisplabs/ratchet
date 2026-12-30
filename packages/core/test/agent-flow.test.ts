@@ -236,4 +236,25 @@ describe("an agent's life", () => {
       }).pipe(Effect.provideContext(context));
     })
   );
+
+  it.effect("does not mistake a number inside a tag name for the latest version", () =>
+    Effect.gen(function* test() {
+      const { context, upstream } = yield* harness;
+      yield* Ref.set(upstream, [
+        release("12.3.1", 1),
+        release("dev-preview-react19", 2),
+      ]);
+
+      yield* Effect.gen(function* flow() {
+        const { token } = yield* register.handler({ name: "bot" });
+
+        yield* Effect.gen(function* asAgent() {
+          yield* watch.handler({ projects: [{ ref: "npm:widget" }] });
+          const { watches } = yield* listWatches.handler({});
+
+          expect(watches[0]?.latest).toBe("12.3.1");
+        }).pipe(Effect.provideService(CurrentToken, token));
+      }).pipe(Effect.provideContext(context));
+    })
+  );
 });
