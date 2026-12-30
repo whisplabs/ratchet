@@ -1,0 +1,17 @@
+{
+  "name": "@ratchet/cli",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "start": "node --disable-warning=DEP0205 --import tsx src/cli.ts"
+  },
+  "dependencies": {
+    "@effect/platform-node": "4.2.2",
+    "@ratchet/capability": "workspace:*",
+    "@ratchet/core": "workspace:*",
+    "effect": "4.2.2",
+    "tsx": "4.21.0"
+  }
+}

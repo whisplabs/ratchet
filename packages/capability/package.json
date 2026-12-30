@@ -1,0 +1,17 @@
+{
+  "name": "@ratchet/capability",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./legacy-mcp": "./src/legacy-mcp.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "effect": "4.2.2"
+  }
+}

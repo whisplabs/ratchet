@@ -1,0 +1,21 @@
+{
+  "name": "ratchet",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "pnpm --filter @ratchet/server dev",
+    "cli": "pnpm --silent --filter @ratchet/cli start",
+    "typecheck": "pnpm -r --parallel run typecheck",
+    "test": "pnpm -r --parallel run test",
+    "deploy:plan": "pnpm --filter @ratchet/server run plan",
+    "deploy:prod": "pnpm --filter @ratchet/server run deploy --stage prod"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.4",
+    "typescript": "7.0.2"
+  },
+  "engines": {
+    "node": ">=24.18.0"
+  }
+}

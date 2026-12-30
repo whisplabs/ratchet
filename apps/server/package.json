@@ -1,0 +1,30 @@
+{
+  "name": "@ratchet/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./app": "./src/app.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run",
+    "dev": "node --disable-warning=DEP0205 --import tsx src/node.ts",
+    "plan": "alchemy plan",
+    "deploy": "alchemy deploy",
+    "dev:worker": "alchemy dev"
+  },
+  "dependencies": {
+    "@alchemy.run/cloudflare": "2.0.0-beta.87",
+    "@effect/platform-node": "4.2.2",
+    "@ratchet/capability": "workspace:*",
+    "@ratchet/core": "workspace:*",
+    "alchemy": "2.0.0-beta.87",
+    "effect": "4.2.2"
+  },
+  "devDependencies": {
+    "@effect/vitest": "4.2.2",
+    "tsx": "4.21.0",
+    "vitest": "5.1.2"
+  }
+}
