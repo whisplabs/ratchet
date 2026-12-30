@@ -20,6 +20,16 @@ describe("Version", () => {
   });
 
   it.each([
+    ["tilt-80e3567756fa1008", false],
+    ["master-1a2b3c4-ubuntu", false],
+    ["release-20260101", true],
+    ["19", true],
+    ["11.3.0-80e3567", true],
+  ])("finds a version number in %s: %s", (text, expected) => {
+    expect(Version.parse(text) !== undefined).toBe(expected);
+  });
+
+  it.each([
     ["1.2.3", "2.0.0", "major"],
     ["1.2.3", "1.3.0", "minor"],
     ["1.2.3", "1.2.4", "patch"],

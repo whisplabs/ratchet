@@ -22,7 +22,15 @@ const VERSION =
 const SEMVER =
   /^[^\d]*?(?<numbers>\d+\.\d+\.\d+)(?:-(?<pre>[\da-z.-]+))?(?:\+.*)?$/iu;
 
+// `tilt-80e3567756fa1008` names a commit. Its leading digits are not version 80.
+const COMMIT = /(?:^|[-_])(?=\d*[a-f])[\da-f]{7,64}(?:$|[-_])/iu;
+const DOTTED = /\d\.\d/u;
+
 const parse = (text: string): ParsedVersion | undefined => {
+  if (COMMIT.test(text) && !DOTTED.test(text)) {
+    return undefined;
+  }
+
   const groups = (SEMVER.exec(text) ?? VERSION.exec(text))?.groups;
 
   if (groups?.numbers === undefined) {
