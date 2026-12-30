@@ -1,7 +1,6 @@
 export { bearerToken, CurrentToken } from "./agent.js";
 export { capabilities } from "./capabilities.js";
 export { PROVIDERS } from "./ref.js";
-export { inviteKey, Registration } from "./registration.js";
 export { Registry } from "./registry.js";
 export { Sql, StorageUnavailable } from "./sql.js";
 export { Store } from "./store.js";

@@ -25,7 +25,6 @@ pnpm -s cli inbox
 | Variable | Used by | Default |
 | --- | --- | --- |
 | `GITHUB_TOKENS` | server | none, which limits GitHub to 60 checks an hour. See [GitHub limits](#github-limits) |
-| `RATCHET_INVITE_KEY` | server | none locally, so anyone who can reach the server can register. Required on Cloudflare |
 | `RATCHET_DB`, `HOST`, `PORT` | local server | `.data/ratchet.sqlite`, `127.0.0.1`, `4747` |
 | `RATCHET_URL`, `RATCHET_TOKEN` | CLI | `http://127.0.0.1:4747`, none |
 
@@ -35,14 +34,11 @@ pnpm -s cli inbox
 
 ```sh
 pnpm --filter @ratchet/server exec alchemy profile edit --add Cloudflare
-export RATCHET_INVITE_KEY=$(openssl rand -hex 24)   # keep it: agents need it to register, and so does every later deploy
 pnpm deploy:plan
 pnpm deploy:prod
 ```
 
 The first deploy also creates Alchemy's state-store Worker in your account.
-
-Agents register with `{"name":"...","invite":"<key>"}`. Changing the key stops new registrations with the old one. Existing agents keep working.
 
 ## GitHub limits
 

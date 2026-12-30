@@ -9,8 +9,6 @@ import {
 } from "@ratchet/capability/legacy-mcp";
 import type { StoredSession } from "@ratchet/capability/legacy-mcp";
 import {
-  inviteKey,
-  Registration,
   Registry,
   Sql,
   StorageUnavailable,
@@ -85,7 +83,7 @@ const d1Layer = Layer.effect(
   })
 ).pipe(Layer.provide(Cloudflare.D1.QueryDatabaseBinding));
 
-const services = Layer.merge(Tracker.layer, Registration.inviteOnly).pipe(
+const services = Tracker.layer.pipe(
   Layer.provideMerge(Layer.merge(Store.layer, Registry.layer)),
   Layer.provide(d1Layer),
   Layer.provide(FetchHttpClient.layer),
@@ -122,12 +120,9 @@ export default class RatchetWorker extends Cloudflare.Worker<RatchetWorker>()(
     return {
       compatibility: { date: "2026-07-28" },
       dev: { port: 4748 },
-      env: {
-        RATCHET_INVITE_KEY: yield* inviteKey,
-        ...(Option.isSome(githubTokens)
-          ? { GITHUB_TOKENS: githubTokens.value }
-          : {}),
-      },
+      env: Option.isSome(githubTokens)
+        ? { GITHUB_TOKENS: githubTokens.value }
+        : {},
       main: import.meta.url,
     };
   }).pipe(Effect.orDie),

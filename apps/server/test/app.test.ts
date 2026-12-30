@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
-import { capabilities, Registration, Registry, Store, Tracker } from "@ratchet/core";
+import { capabilities, Registry, Store, Tracker } from "@ratchet/core";
 import { sqliteLayer } from "@ratchet/core/sqlite";
-import { ConfigProvider, Effect, Layer } from "effect";
+import { Effect, Layer } from "effect";
 import { FetchHttpClient, HttpRouter } from "effect/http";
 import * as AlchemyHttp from "alchemy/Http";
 
@@ -14,9 +14,7 @@ const registry = Layer.succeed(
   })
 );
 
-const appWith = (env: Record<string, string>) => Layer.merge(routes, longLivedMcp).pipe(
-  Layer.provide(Registration.fromEnv),
-  Layer.provide(ConfigProvider.layer(ConfigProvider.fromUnknown(env))),
+const app = Layer.merge(routes, longLivedMcp).pipe(
   Layer.provide(Tracker.layer),
   Layer.provide(Layer.merge(Store.layer, registry)),
   Layer.provide(sqliteLayer(":memory:")),
@@ -24,9 +22,9 @@ const appWith = (env: Record<string, string>) => Layer.merge(routes, longLivedMc
   Layer.provide(AlchemyHttp.Platform)
 );
 
-const clientFor = (env: Record<string, string>) => Effect.map(
+const client = Effect.map(
   Effect.acquireRelease(
-    Effect.sync(() => HttpRouter.toWebHandler(appWith(env), { disableLogger: true })),
+    Effect.sync(() => HttpRouter.toWebHandler(app, { disableLogger: true })),
     ({ dispose }) => Effect.promise(dispose)
   ),
   ({ handler }) => ({
@@ -44,8 +42,6 @@ const clientFor = (env: Record<string, string>) => Effect.map(
       ),
   })
 );
-
-const client = clientFor({});
 
 const text = (response: Response) => Effect.promise(() => response.text());
 const json = (response: Response) =>
@@ -114,47 +110,6 @@ describe("the app", () => {
       expect(yield* call({ authorization })).toMatchObject({
         result: { isError: false, structuredContent: { items: [] } },
       });
-    })
-  );
-
-  it.effect("registers only agents with the invite key when one is set", () =>
-    Effect.gen(function* test() {
-      const invite = "a-long-enough-invite-key";
-      const http = yield* clientFor({ RATCHET_INVITE_KEY: invite });
-      const attempt = (body: object) =>
-        http.post("/api/register", { name: "t", ...body });
-
-      for (const body of [{}, { invite: "" }, { invite: `${invite}x` }]) {
-        const refused = yield* attempt(body);
-
-        expect(refused.status).toBe(403);
-        expect(yield* json(refused)).toMatchObject({ _tag: "InviteRequired" });
-      }
-
-      const admitted = yield* attempt({ invite });
-
-      expect(admitted.status).toBe(200);
-      expect(tokenIn(yield* text(admitted))).not.toBe("");
-    })
-  );
-
-  it.effect("refuses to start with an empty or short invite key", () =>
-    Effect.gen(function* test() {
-      for (const key of ["", "   ", "short"]) {
-        const exit = yield* Layer.build(Registration.fromEnv).pipe(
-          Effect.provide(
-            ConfigProvider.layer(
-              ConfigProvider.fromUnknown(
-                { RATCHET_INVITE_KEY: key },
-                { preserveEmptyStrings: true }
-              )
-            )
-          ),
-          Effect.exit
-        );
-
-        expect(exit._tag).toBe("Failure");
-      }
     })
   );
 

@@ -31,7 +31,7 @@ export const guide = (origin: string) => `# Ratchet
 
 > Release tracking for agents. Watch packages and repos, then read what shipped from an inbox that remembers where you stopped.
 
-There is no dashboard. An agent registers itself and does everything through the calls below.
+There is no dashboard and no signup form. An agent registers itself and does everything through the calls below.
 
 ## Start
 
@@ -40,8 +40,6 @@ There is no dashboard. An agent registers itself and does everything through the
 \`\`\`sh
 curl -s ${origin}/api/register -H 'content-type: application/json' -d '{"name":"my-agent"}'
 \`\`\`
-
-If the answer is \`InviteRequired\`, ask whoever runs this server for the invite key and add it as \`"invite"\`.
 
 2. Send it on every other call as \`Authorization: Bearer <token>\`.
 3. Call \`importManifest\` with a dependency file, or \`watch\` with refs.
@@ -80,7 +78,6 @@ Failures are JSON with a \`_tag\` and a \`message\` that says what to do next.
 | InvalidInput | 400 | After fixing the JSON body |
 | InvalidRef | 400 | After fixing the ref |
 | ProjectNotFound | 404 | After fixing the ref |
-| InviteRequired | 403 | After adding a valid \`invite\` |
 | Refused | 422 | After doing what the message says |
 | RateLimited | 429 | After the seconds in Retry-After |
 | RegistryUnavailable | 502 | Yes, later |

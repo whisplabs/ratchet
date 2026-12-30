@@ -3,7 +3,7 @@ import { Effect, Layer, Ref, Result } from "effect";
 import { TestClock } from "effect/testing";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
-import { capabilities, CurrentToken, Registration, Registry, Store, Tracker } from "../src/index.js";
+import { capabilities, CurrentToken, Registry, Store, Tracker } from "../src/index.js";
 import { ProjectNotFound } from "../src/registry.js";
 import type { UpstreamRelease } from "../src/registry.js";
 import { hmacSha256 } from "../src/secrets.js";
@@ -61,7 +61,6 @@ const harness = Effect.gen(function* harness() {
 
   const layer = Tracker.layer.pipe(
     Layer.provideMerge(Store.layer),
-    Layer.provideMerge(Registration.open),
     Layer.provideMerge(sqliteLayer(":memory:")),
     Layer.provideMerge(Layer.succeed(Registry, registry)),
     Layer.provide(Layer.succeed(HttpClient.HttpClient, client))
