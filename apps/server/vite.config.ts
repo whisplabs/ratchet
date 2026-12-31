@@ -11,10 +11,22 @@ export default defineConfig({
         home: "src/web/client/home.ts",
       },
       output: {
-        assetFileNames: (asset) =>
-          asset.names.some((name) => name.endsWith(".css"))
-            ? "assets/site.css"
-            : "assets/[name]-[hash][extname]",
+        assetFileNames: (asset) => {
+          if (asset.names.some((name) => name.endsWith(".css"))) {
+            return "assets/site.css";
+          }
+          // Stable versioned names for the two Latin fonts preloaded in document.ts.
+          if (asset.names.includes("geist-latin-wght-normal.woff2")) {
+            return "assets/fonts/geist-latin-v6.woff2";
+          }
+          if (asset.names.includes("geist-mono-latin-wght-normal.woff2")) {
+            return "assets/fonts/geist-mono-latin-v6.woff2";
+          }
+          if (asset.names.some((name) => name.endsWith(".woff2"))) {
+            return "assets/fonts/[name]-[hash][extname]";
+          }
+          return "assets/[name]-[hash][extname]";
+        },
         chunkFileNames: "assets/[name]-[hash].js",
         entryFileNames: "assets/[name].js",
       },

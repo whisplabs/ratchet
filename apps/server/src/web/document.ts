@@ -58,6 +58,8 @@ export const page = ({
 <meta property="og:title" content="${escapeHtml(title)}">
 <meta property="og:description" content="${escapeHtml(description)}">
 <meta property="og:image" content="${escapeHtml(origin)}/card.png">
+<link rel="preload" as="font" type="font/woff2" href="/assets/fonts/geist-latin-v6.woff2" crossorigin>
+<link rel="preload" as="font" type="font/woff2" href="/assets/fonts/geist-mono-latin-v6.woff2" crossorigin>
 <link rel="stylesheet" href="/assets/site.css">
 ${script === undefined ? "" : `<script type="module" src="/assets/${script}.js"></script>`}
 </head>
